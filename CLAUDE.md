@@ -42,8 +42,14 @@
 
 ## 目前階段：0 準備
 - [x] git init，建立 `.gitignore`、資料夾結構，第一次 commit
-- [ ] 建 GitHub 儲存庫（公開；程式碼內不放密碼、webhook、客人資料）並推上去，main 設為受保護
-- [ ] 確認 `agy --version`，在本資料夾做一次派工小測試
-- [ ] clasp 登入（Gemini AI Pro 帳號），建立新的 Apps Script 專案與試算表
-- [ ] 派工：請 Antigravity 審閱 `規格/規格書.md`，意見寫進 `回報/T001_規格審稿.md`
-- [ ] 整理審稿意見，需要老闆決定的列給老闆
+- [x] 建 GitHub 儲存庫（公開；程式碼內不放密碼、webhook、客人資料）並推上去，main 設為受保護
+- [x] 確認 `agy --version`，在本資料夾做一次派工小測試
+- [x] clasp 登入（Gemini AI Pro 帳號），建立新的 Apps Script 專案與試算表
+- [x] 派工：請 Antigravity 審閱 `規格/規格書.md`，意見寫進 `回報/T001_規格審稿.md`
+- [x] 整理審稿意見，需要老闆決定的列給老闆
+
+## 環境備忘（階段 0 建立）
+- GitHub：https://github.com/kuohankp-source/z-inquiry（公開，main 受保護需 PR）
+- clasp 在 PowerShell 要打 `clasp.cmd`（系統擋 .ps1）；`.clasp.json` 指向 `backend/`，時區 Asia/Taipei
+- gh 在 `C:\Program Files\GitHub CLI\gh.exe`
+- 待老闆回覆：`回報/階段0_待老闆決定.md`（Q1～Q23），回覆後先改規格書再進階段 1
