@@ -1,0 +1,26 @@
+{
+  "name": "Z專案 門市詢問單",
+  "short_name": "門市詢問單",
+  "description": "門市詢問單管理系統（店內平板／手機前台）",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f6f9",
+  "theme_color": "#1d4ed8",
+  "lang": "zh-TW",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

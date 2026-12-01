@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d4ed8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="門市詢問單" />
+  <title>Z專案｜門市詢問單</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 頂部導覽列（登入後顯示） -->
+    <header id="topbar" class="topbar hidden" role="banner">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <button type="button" id="brand-home-btn" class="brand-btn" aria-label="回到待辦面板">
+            <span class="brand-mark" aria-hidden="true">Z</span>
+            <span class="brand-text">
+              <span class="brand-title">門市詢問單</span>
+              <span id="topbar-store" class="brand-store"></span>
+            </span>
+          </button>
+          <span id="mock-badge" class="badge badge-mock hidden">模擬模式</span>
+        </div>
+        <div class="topbar-right">
+          <span id="topbar-user" class="user-chip"></span>
+          <button type="button" id="logout-btn" class="btn btn-outline btn-sm">登出</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 全域提示列（錯誤或重要通知） -->
+    <div id="global-banner" class="global-banner hidden" role="alert"></div>
+
+    <!-- 主內容區 -->
+    <main id="main-view" class="main-view" role="main"></main>
+
+    <!-- 每個畫面右下角固定的回報問題小按鈕（登入後顯示） -->
+    <button
+      type="button"
+      id="fab-report"
+      class="fab-report hidden"
+      aria-label="回報問題"
+    >
+      <span aria-hidden="true">!</span> 回報問題
+    </button>
+  </div>
+
+  <!-- 通用對話框容器 -->
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-box" class="modal-box"></div>
+  </div>
+
+  <!-- 照片放大燈箱 -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="檢視照片">
+    <button type="button" id="lightbox-close" class="lightbox-close" aria-label="關閉照片">✕ 關閉</button>
+    <img id="lightbox-img" class="lightbox-img" alt="案件照片放大檢視" />
+  </div>
+
+  <!-- 浮動輕提示 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./config.js"></script>
+  <script src="./mock.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
