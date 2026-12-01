@@ -1,0 +1,49 @@
+# Z專案（詢問單系統）— Claude Code 工作手冊
+
+## 專案是什麼
+真田騎士用品三間門市（S 中友、D 北屯、M 松竹）的詢問單系統試用版。完整規格在 `規格/規格書.md`，**動工前先讀，規格有疑問就停下來問老闆，不要自己猜**。
+
+## 溝通
+- 一律用繁體中文（台灣用語）回覆與撰寫文件、註解。
+- 老闆不是工程師：說明時少用術語，要老闆做的事寫成一步一步。
+- 老闆用語音輸入，訊息可能被轉成簡體中文，照意思理解即可。
+
+## 不能碰的東西
+- 盤點系統、現有客訂單與進貨試算表、店內資料用的 Google 帳號：一律不讀不寫。
+- 只在本資料夾內工作。
+
+## 帳號
+- clasp、Apps Script、試算表、照片資料夾：老闆的 Gemini AI Pro 帳號。
+- GitHub：kuohankp-source。
+- Antigravity CLI（agy）：同樣用 Gemini AI Pro 帳號登入。
+
+## 資料夾結構
+- `規格/`：規格書與各模組說明
+- `任務/`：派工單（Claude 寫給 Antigravity）
+- `回報/`：Antigravity 完成後的回報
+- `frontend/`：GitHub Pages 前台
+- `backend/`：Apps Script（clasp 同步）
+- `tests/`：流程測試腳本
+
+## 派工（Claude Code → Antigravity）
+1. 把任務寫成 `任務/T###_名稱.md`：目標、要讀的規格段落、可以改的檔案、不能改的檔案、驗收標準、回報要寫什麼。
+2. 執行：`agy -p "讀 任務/T###_名稱.md 並照做，完成後把結果寫進 回報/T###.md" --output-format json --print-timeout 600s`
+3. 讀回報、檢查改動（git diff），不合格就再派一次附上原因；兩次仍不合格就停下來告訴老闆。
+4. Antigravity 只在自己的支線 `agy/…` 工作；Claude 在 `claude/…`；**main 只有老闆同意才合併**。
+5. 找不到 `agy` 指令時：Windows 使用者環境變數 Path 要有 `C:\Users\kuoha\AppData\Local\agy\bin`，設定後重開 Claude App。
+
+## 開發原則
+- 核心不綁定單據類型（之後要加維修單 F、轉客訂單 C）。
+- 規則、權限、時限、發送時間、webhook、假日全部放試算表設定，不寫死。
+- 速度：只讀未結案、一頁一次請求、固定資料快取、舊案封存。
+- Apps Script 免費額度與其他店內系統共用，觸發器與請求要省。
+- 每次修改後跑 `tests/` 的流程測試。
+- 改規格先改 `規格/規格書.md`，再改程式。
+
+## 目前階段：0 準備
+- [ ] git init，建立 `.gitignore`、資料夾結構，第一次 commit
+- [ ] 建 GitHub 儲存庫（私人）並推上去，main 設為受保護
+- [ ] 確認 `agy --version`，在本資料夾做一次派工小測試
+- [ ] clasp 登入（Gemini AI Pro 帳號），建立新的 Apps Script 專案與試算表
+- [ ] 派工：請 Antigravity 審閱 `規格/規格書.md`，意見寫進 `回報/T001_規格審稿.md`
+- [ ] 整理審稿意見，需要老闆決定的列給老闆
