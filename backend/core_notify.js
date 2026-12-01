@@ -63,18 +63,19 @@ function Z_storeNameMap(stores) {
 function Z_caseLine(c, settings, now, extra) {
   return '• ' + (c.是否測試單 === '是' ? '【測試】' : '') + c.單號 + ' ' + Z_surname(c.客人姓名) +
     ' ' + (c.詢問商品 || '') + '｜' + c.目前狀態 + (extra ? '（' + extra + '）' : '') +
-    (Z_isOverdue(c, now, settings) ? ' ⚠️逾時' : '') + Z_caseLink(c.單號, settings);
+    (Z_isOverdue(c, now) ? ' ⚠️逾時' : '') + Z_caseLink(c.單號, settings);
 }
 
-/** 門市今天要做的事：聯絡中只列「已到下次聯絡時間」的 */
+/** 門市今天要做的事：聯絡中只列下次聯絡時間在今天（含之前）的 */
 function Z_storeTodos(cases, storeCode, now) {
   return cases.filter(function (c) {
     if (c.店別 !== storeCode) return false;
     switch (c.目前狀態) {
       case '待補件': case '待聯絡客人': case '客人已回應': return true;
       case '聯絡中':
+        // 一天最多聯絡一次，下次聯絡都排在某天的班次；今天之內到時間的都列出來
         var t = Z_toDate(c.下次聯絡時間);
-        return !t || t.getTime() <= now.getTime();
+        return !t || t.getTime() <= Z_endOfDay(Z_ymd(now)).getTime();
       default: return false;
     }
   });

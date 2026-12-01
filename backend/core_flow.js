@@ -102,6 +102,7 @@ function Z_doAction(store, req) {
     }
 
     var t = Z_findTransition(flow, String(c.單據類型), action);
+    var ctx = Z_timeCtx(store, c.店別, hmap);
 
     // 權限
     if (!Z_can(perm, actor.角色, String(t['需要的權限']).trim())) {
@@ -186,12 +187,15 @@ function Z_doAction(store, req) {
           備註: data.備註 || '', 人員代碼: actor.人員代碼, 時間: now };
         var recs = store.contactRecords(c.單號, round).concat([rec]);
         var plan = Z_contactPlan(store.table('聯絡規則'), recs, {
-          hasLine: !Z_isEmpty(c.Line), readNoReplyHours: settings['已讀未回等待小時']
+          hasLine: !Z_isEmpty(c.Line), readNoReplyWait: settings['已讀未回等待'],
+          nextTime: function (at, spec) { return Z_nextTime(at, spec, ctx); }
         });
         writes.push(['聯絡客人紀錄', rec]);
         c.本輪聯絡次數 = Z_countAttempts(recs);
         c.下次聯絡時間 = plan.時間 || '';
         c.建議下一步 = plan.說明;
+        // 到期：下次聯絡時間所在的那一班結束；已聯絡到則要在這一班內結案或轉回
+        c.到期時間 = Z_shiftDeadline(plan.時間 || now, ctx);
         log.內部說明 = data.管道 + '：' + data.結果 + (data.備註 ? '（' + data.備註 + '）' : '');
         break;
 
@@ -252,7 +256,7 @@ function Z_doAction(store, req) {
     c.目前狀態 = after;
     if (after !== before) {
       c.進入目前狀態時間 = now;
-      var due = Z_dueFromRule(settings['時限_' + after], now, hmap);
+      var due = Z_dueFromRule(settings['時限_' + after], now, ctx);
       if (due !== undefined) c.到期時間 = due || '';
     }
 
@@ -286,23 +290,21 @@ function Z_countAttempts(recs) {
   return n;
 }
 
-/**
- * 逾時判定（老闆面板突顯用）。
- * 下次聯絡時間：過了那天 23:59 算逾時；若系統設定有「打烊時間」（幾點），
- * 下次聯絡時間落在打烊後，就延到隔天 23:59 才算逾時（半夜到期的不算門市逾時）。
- */
-function Z_isOverdue(c, now, settings) {
+/** 逾時判定（老闆面板突顯用）：過了到期時間還沒結案 */
+function Z_isOverdue(c, now) {
   if (c.目前狀態 === Z_CLOSED) return false;
   var due = Z_toDate(c.到期時間);
-  if (due && now.getTime() > due.getTime()) return true;
-  var next = Z_toDate(c.下次聯絡時間);
-  if (c.目前狀態 === '聯絡中' && next) {
-    var day = Z_ymd(next);
-    var close = settings ? String(settings['打烊時間'] || '').trim() : '';
-    if (close !== '' && Z_hourOf(next) >= Number(close)) day = Z_addDaysYmd(day, 1);
-    if (now.getTime() > Z_endOfDay(day).getTime()) return true;
-  }
-  return false;
+  return !!due && now.getTime() > due.getTime();
+}
+
+/** 時限計算需要的資料：假日（店長工作日）、班次與門市休業（門市當班次） */
+function Z_timeCtx(store, storeCode, hmap) {
+  return {
+    hmap: hmap || Z_holidayMap(store.table('假日')),
+    shifts: Z_shifts(store.table('班次')),
+    closures: Z_closureMap(store.table('門市休業')),
+    store: storeCode
+  };
 }
 
 /** 對外狀態文字（查詢頁用，文字放系統設定） */

@@ -111,14 +111,17 @@ function Z_dueWorkdays(at, n, hmap) {
 }
 
 /**
- * 依系統設定的時限字串算到期時間。
- * '2 工作日' / '2 天' → Date；'沿用' → undefined（不改）；空白 → null（無時限）
+ * 依系統設定的時限字串算到期時間。ctx = { hmap, shifts, closures, store }
+ *   '2 工作日' / '2 天' / '當班次' → Date
+ *   '沿用'、'依聯絡規則' → undefined（不在這裡改，沿用原值或由聯絡規則決定）
+ *   空白 → null（無時限）
  */
-function Z_dueFromRule(rule, at, hmap) {
+function Z_dueFromRule(rule, at, ctx) {
   var s = String(rule === undefined || rule === null ? '' : rule).trim();
   if (s === '') return null;
-  if (s === '沿用') return undefined;
+  if (s === '沿用' || s === '依聯絡規則') return undefined;
+  if (s === '當班次') return Z_shiftDeadline(at, ctx);
   var m = s.match(/^(\d+)\s*(工作日|天)$/);
-  if (!m) throw new Error('時限格式看不懂：「' + s + '」（請寫「2 工作日」「2 天」「沿用」或留空）');
-  return m[2] === '工作日' ? Z_dueWorkdays(at, +m[1], hmap) : Z_dueCalendar(at, +m[1]);
+  if (!m) throw new Error('時限格式看不懂：「' + s + '」（請寫「2 工作日」「2 天」「當班次」「沿用」或留空）');
+  return m[2] === '工作日' ? Z_dueWorkdays(at, +m[1], ctx.hmap) : Z_dueCalendar(at, +m[1]);
 }

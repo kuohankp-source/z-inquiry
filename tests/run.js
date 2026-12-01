@@ -119,7 +119,7 @@ test('完整流程：問廠商 → 退回補件 → 補件 → 答覆 → 聯絡
 
   c = act('退回補件', 店長, { 內部說明: '請補內襯標籤照片' }, tw('2026-12-08 10:00'));
   eq(c.目前狀態, '待補件');
-  eq(iso(c.到期時間), end('2026-12-10'));
+  eq(iso(c.到期時間), iso(tw('2026-12-08 17:00')), '開門前送到 → 當天早班結束');
 
   assert.throws(() => act('補件完成', 門市D, { 內部說明: '補' }), /本店/);
   c = act('補件完成', 門市S, { 內部說明: '已補', 照片: ['f2'] }, tw('2026-12-09 10:00'));
@@ -130,13 +130,13 @@ test('完整流程：問廠商 → 退回補件 → 補件 → 答覆 → 聯絡
   assert.throws(() => act('答覆', 店長, { 內部說明: '有貨' }), /給客人的訊息/);
   c = act('答覆', 店長, { 內部說明: '有貨', 給客人的訊息: '您好，L 號有貨' }, tw('2026-12-09 14:00'));
   eq(c.目前狀態, '待聯絡客人');
-  eq(iso(c.到期時間), end('2026-12-11'));
+  eq(iso(c.到期時間), iso(tw('2026-12-09 17:00')), '早班送到 → 早班結束前要聯絡');
   eq(c.最新給客人的訊息, '您好，L 號有貨');
 
   c = act('記錄聯絡', 門市S, { 管道: 'Line', 結果: '已傳送' }, tw('2026-12-09 16:00'));
   eq(c.目前狀態, '聯絡中');
-  eq(iso(c.下次聯絡時間), iso(tw('2026-12-10 05:00')));
-  eq(c.到期時間, '', '聯絡中改看下次聯絡時間');
+  eq(iso(c.下次聯絡時間), iso(tw('2026-12-10 11:30')), '隔天早班');
+  eq(iso(c.到期時間), iso(tw('2026-12-10 17:00')), '隔天早班結束前要做');
   assert.throws(() => act('記錄聯絡', 門市S, { 管道: '電話', 結果: '未讀' }), /不能選/);
 
   assert.throws(() => act('結案', 門市S, { 結案類型: '客人已知悉' }), /結案類型請選/);
@@ -208,6 +208,8 @@ test('流程表沒有的單據類型會被擋（維修單尚未建）', () => {
 // ───────── 聯絡規則 ─────────
 const rules = () => memoryStore(Z).table('聯絡規則');
 const rec = (管道, 結果, t) => ({ 管道, 結果, 時間: tw(t) });
+const ctxS = { shifts: Z.Z_shifts(memoryStore(Z).table('班次')), closures: {}, store: 'S' };
+const nt = (at, spec) => Z.Z_nextTime(at, spec, ctxS);
 
 test('聯絡：還沒聯絡 → 用 Line', () => {
   const p = Z.Z_contactPlan(rules(), [], {});
@@ -216,47 +218,72 @@ test('聯絡：還沒聯絡 → 用 Line', () => {
 test('聯絡：沒留 Line → 從電話開始', () => {
   eq(Z.Z_contactPlan(rules(), [], { hasLine: false }).管道, '電話');
 });
-test('聯絡：完整規則 Line×2 → 電話×2 → 簡訊 → 建議無法聯絡', () => {
-  const r = [rec('Line', '已傳送', '2026-12-07 10:00')];
-  let p = Z.Z_contactPlan(rules(), r, {});
-  eq(p.類型, '查看結果'); eq(iso(p.時間), iso(tw('2026-12-07 23:00')));
+test('聯絡：完整規則 Line×2 → 電話×2 → 簡訊 → 建議無法聯絡（一天最多一次，排隔天早班）', () => {
+  const r = [rec('Line', '已傳送', '2026-12-07 12:00')];
+  let p = Z.Z_contactPlan(rules(), r, { nextTime: nt });
+  eq(p.類型, '查看結果'); eq(iso(p.時間), iso(tw('2026-12-08 11:30')), '隔天早班查看');
 
-  r.push(rec('Line', '未讀', '2026-12-08 11:00'));
-  p = Z.Z_contactPlan(rules(), r, {});
-  eq(p.類型, '聯絡'); eq(p.管道, 'Line'); eq(iso(p.時間), iso(tw('2026-12-07 23:00')), '時間從傳送那次算');
+  r.push(rec('Line', '未讀', '2026-12-08 11:40'));
+  p = Z.Z_contactPlan(rules(), r, { nextTime: nt });
+  eq(p.類型, '聯絡'); eq(p.管道, 'Line'); eq(iso(p.時間), iso(tw('2026-12-08 11:30')), '查看完未讀，當班就再傳');
 
-  r.push(rec('Line', '已傳送', '2026-12-08 11:05'), rec('Line', '未讀', '2026-12-09 10:00'));
-  p = Z.Z_contactPlan(rules(), r, {});
-  eq(p.管道, '電話'); eq(iso(p.時間), iso(tw('2026-12-09 00:05')));
+  r.push(rec('Line', '已傳送', '2026-12-08 11:45'), rec('Line', '未讀', '2026-12-09 11:35'));
+  p = Z.Z_contactPlan(rules(), r, { nextTime: nt });
+  eq(p.管道, '電話'); eq(iso(p.時間), iso(tw('2026-12-09 11:30')));
 
-  r.push(rec('電話', '未接通', '2026-12-09 10:10'));
-  p = Z.Z_contactPlan(rules(), r, {});
-  eq(p.管道, '電話'); eq(iso(p.時間), iso(tw('2026-12-09 23:10')));
+  r.push(rec('電話', '未接通', '2026-12-09 11:40'));
+  p = Z.Z_contactPlan(rules(), r, { nextTime: nt });
+  eq(p.管道, '電話'); eq(iso(p.時間), iso(tw('2026-12-10 11:30')), '今天打過不再打，隔天早班');
 
-  r.push(rec('電話', '未接通', '2026-12-10 11:00'));
-  p = Z.Z_contactPlan(rules(), r, {});
-  eq(p.管道, '簡訊'); eq(iso(p.時間), iso(tw('2026-12-11 00:00')));
+  r.push(rec('電話', '未接通', '2026-12-10 20:00'));
+  p = Z.Z_contactPlan(rules(), r, { nextTime: nt });
+  eq(p.管道, '簡訊'); eq(iso(p.時間), iso(tw('2026-12-11 11:30')));
 
-  r.push(rec('簡訊', '已傳送', '2026-12-11 10:00'));
-  p = Z.Z_contactPlan(rules(), r, {});
-  eq(p.類型, '建議結案'); eq(p.結案類型, '無法聯絡'); eq(iso(p.時間), iso(tw('2026-12-11 23:00')));
+  r.push(rec('簡訊', '已傳送', '2026-12-11 12:00'));
+  p = Z.Z_contactPlan(rules(), r, { nextTime: nt });
+  eq(p.類型, '建議結案'); eq(p.結案類型, '無法聯絡'); eq(iso(p.時間), iso(tw('2026-12-12 11:30')));
 });
-test('聯絡：已讀未回 → 不再打電話，13 小時後建議「已答覆」結案', () => {
-  const p = Z.Z_contactPlan(rules(), [rec('Line', '已傳送', '2026-12-07 10:00'), rec('Line', '已讀未回', '2026-12-08 09:00')], { readNoReplyHours: '13' });
-  eq(p.類型, '建議結案'); eq(p.結案類型, '已答覆'); eq(iso(p.時間), iso(tw('2026-12-08 22:00')));
+test('聯絡：已讀未回 → 不再打電話，隔天早班建議「已答覆」結案', () => {
+  const p = Z.Z_contactPlan(rules(), [rec('Line', '已傳送', '2026-12-07 12:00'), rec('Line', '已讀未回', '2026-12-08 13:00')], { nextTime: nt, readNoReplyWait: '隔天第一班' });
+  eq(p.類型, '建議結案'); eq(p.結案類型, '已答覆'); eq(iso(p.時間), iso(tw('2026-12-09 11:30')));
+});
+test('聯絡：間隔也可以設成小時數', () => {
+  const r2 = rules().map(x => Object.assign({}, x, { 間隔: '13 小時' }));
+  const p = Z.Z_contactPlan(r2, [rec('電話', '未接通', '2026-12-07 12:00')], { nextTime: nt, hasLine: false });
+  eq(iso(p.時間), iso(tw('2026-12-08 01:00')));
 });
 test('聯絡：已聯絡到 → 完成；現場也算', () => {
   eq(Z.Z_contactPlan(rules(), [rec('電話', '已聯絡到', '2026-12-07 10:00')], {}).類型, '完成');
   eq(Z.Z_contactPlan(rules(), [rec('現場／客人來電', '已聯絡到', '2026-12-07 10:00')], {}).類型, '完成');
 });
 
+// ───────── 班次 ─────────
+test('當班次：早班內 → 17:00；晚班內 → 22:30；開門前 → 當天早班；打烊後 → 隔天早班', () => {
+  eq(iso(Z.Z_shiftDeadline(tw('2026-12-07 12:00'), ctxS)), iso(tw('2026-12-07 17:00')));
+  eq(iso(Z.Z_shiftDeadline(tw('2026-12-07 16:59'), ctxS)), iso(tw('2026-12-07 17:00')));
+  eq(iso(Z.Z_shiftDeadline(tw('2026-12-07 17:00'), ctxS)), iso(tw('2026-12-07 22:30')), '17:00 整算晚班');
+  eq(iso(Z.Z_shiftDeadline(tw('2026-12-07 09:00'), ctxS)), iso(tw('2026-12-07 17:00')));
+  eq(iso(Z.Z_shiftDeadline(tw('2026-12-07 23:00'), ctxS)), iso(tw('2026-12-08 17:00')));
+});
+test('門市休業：跳過休業日；只休別店不影響本店', () => {
+  const ctx1 = Object.assign({}, ctxS, { closures: Z.Z_closureMap([{ 日期: '2026-12-08', 店別: '' }]) });
+  eq(iso(Z.Z_shiftDeadline(tw('2026-12-07 23:00'), ctx1)), iso(tw('2026-12-09 17:00')));
+  eq(iso(Z.Z_nextDayFirstShift(tw('2026-12-07 12:00'), ctx1)), iso(tw('2026-12-09 11:30')));
+  eq(iso(Z.Z_shiftDeadline(tw('2026-12-08 12:00'), ctx1)), iso(tw('2026-12-09 17:00')), '休業當天送到 → 下一個營業日');
+  const ctx2 = Object.assign({}, ctxS, { closures: Z.Z_closureMap([{ 日期: '2026-12-08', 店別: 'D' }]) });
+  eq(iso(Z.Z_nextDayFirstShift(tw('2026-12-07 12:00'), ctx2)), iso(tw('2026-12-08 11:30')));
+});
+test('班次表設定錯誤會明確報錯', () => {
+  assert.throws(() => Z.Z_shifts([]), /班次表是空的/);
+  assert.throws(() => Z.Z_shifts([{ 名稱: '早班', 開始: '17:00', 結束: '11:30' }]), /晚於/);
+  assert.throws(() => Z.Z_nextTime(new Date(), '明天', ctxS), /看不懂/);
+});
+
 // ───────── 逾時 ─────────
-test('逾時：過到期時間；聯絡中過了下次聯絡那天 23:59', () => {
+test('逾時：過了到期時間、未結案才算', () => {
   eq(Z.Z_isOverdue({ 目前狀態: '待店長處理', 到期時間: Z.Z_endOfDay('2026-12-09') }, tw('2026-12-10 00:01')), true);
   eq(Z.Z_isOverdue({ 目前狀態: '待店長處理', 到期時間: Z.Z_endOfDay('2026-12-09') }, tw('2026-12-09 23:00')), false);
-  const c = { 目前狀態: '聯絡中', 到期時間: '', 下次聯絡時間: tw('2026-12-09 05:00') };
-  eq(Z.Z_isOverdue(c, tw('2026-12-09 20:00')), false);
-  eq(Z.Z_isOverdue(c, tw('2026-12-10 00:01')), true);
+  eq(Z.Z_isOverdue({ 目前狀態: '聯絡中', 到期時間: tw('2026-12-09 17:00') }, tw('2026-12-09 17:01')), true);
   eq(Z.Z_isOverdue({ 目前狀態: '結案', 到期時間: Z.Z_endOfDay('2026-12-01') }, tw('2026-12-10 00:01')), false);
 });
 
@@ -489,9 +516,9 @@ test('[T002][缺陷] 已「作廢」的誤建單不應被門市透過「轉回�
 
 test('[T002][缺陷] 聯絡規則：門市改傳簡訊時，不應提示「查看 Line」（規格 3.5）', () => {
   // Claude 調整：簡訊看不到已讀，不應出現「查看是否已讀」；下一步照規則（步驟 2 再傳 Line）是正確的
-  const p = Z.Z_contactPlan(rules(), [rec('簡訊', '已傳送', '2026-12-07 10:00')], { hasLine: true });
+  const p = Z.Z_contactPlan(rules(), [rec('簡訊', '已傳送', '2026-12-07 12:00')], { hasLine: true, nextTime: nt });
   assert.notStrictEqual(p.類型, '查看結果', '改用簡訊不應要求查看是否已讀，實際：' + p.說明);
-  eq(iso(p.時間), iso(tw('2026-12-07 23:00')));
+  eq(iso(p.時間), iso(tw('2026-12-08 11:30')));
 });
 
 test('[T002][缺陷] 聯絡規則：客人沒留 Line 但門市改傳 Line，不應提示「查看電話是否已讀」（規格 3.5）', () => {
@@ -557,11 +584,19 @@ test('排程：23 點總結漏跑，00:30 仍補發（算前一天）', () => {
   eq(due.length, 1); eq(due[0].名稱, '店長總結'); eq(due[0].日期, '2026-12-09');
   eq(Z.Z_schedulesDue(tw('2026-12-10 01:10'), S, {}, {}).length, 0);
 });
-test('逾時：設了打烊時間，半夜到期的下次聯絡延到隔天才算逾時', () => {
-  const c = { 目前狀態: '聯絡中', 到期時間: '', 下次聯絡時間: tw('2026-12-09 23:00') };
-  eq(Z.Z_isOverdue(c, tw('2026-12-10 10:00'), {}), true, '沒設打烊：隔天早上就逾時');
-  eq(Z.Z_isOverdue(c, tw('2026-12-10 10:00'), { 打烊時間: '22' }), false);
-  eq(Z.Z_isOverdue(c, tw('2026-12-11 00:01'), { 打烊時間: '22' }), true);
+test('店長晚上 23:00 答覆 → 門市隔天早班結束前要第一次聯絡', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store).單號;
+  const c = Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' }, now: tw('2026-12-07 23:00') }).案件;
+  eq(iso(c.到期時間), iso(tw('2026-12-08 17:00')));
+});
+test('已聯絡到 → 這一班結束前要結案或轉回', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' }, now: tw('2026-12-07 13:00') });
+  const c = Z.Z_doAction(store, { 單號: id, 動作: '記錄聯絡', 操作者: 門市S, 資料: { 管道: '電話', 結果: '已聯絡到' }, now: tw('2026-12-07 18:00') }).案件;
+  eq(iso(c.到期時間), iso(tw('2026-12-07 22:30')));
+  eq(c.下次聯絡時間, '');
 });
 test('聯絡次數：Line 已傳送後已聯絡到只算 1 次；查看結果不算', () => {
   eq(Z.Z_countAttempts([{ 管道: 'Line', 結果: '已傳送' }, { 管道: 'Line', 結果: '已聯絡到' }]), 1);

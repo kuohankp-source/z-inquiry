@@ -4,7 +4,7 @@
  * 老闆在試算表改設定後，執行選單「Z專案 → 清除快取」立即生效。
  */
 
-var Z_CACHED_TABLES = ['流程', '權限', '聯絡規則', '假日', '系統設定', '店別', '人員'];
+var Z_CACHED_TABLES = ['流程', '權限', '聯絡規則', '假日', '系統設定', '店別', '人員', '班次', '門市休業'];
 var Z_CACHE_SEC = 21600;
 var Z_GROW_ROWS = 500;
 
@@ -79,7 +79,11 @@ function Z_cachedTable(name) {
   var hit = cache.get('Z_tbl_' + name);
   if (hit) return JSON.parse(hit);
   var rows = Z_readRows(name).map(function (r) {
-    Object.keys(r).forEach(function (k) { if (Z_isDateObj(r[k])) r[k] = Z_ymd(r[k]); });
+    Object.keys(r).forEach(function (k) {
+      if (!Z_isDateObj(r[k])) return;
+      // 班次時間被試算表轉成時間格式時，取「時:分」；其他日期取「年-月-日」
+      r[k] = (name === '班次') ? Utilities.formatDate(r[k], Z_ss().getSpreadsheetTimeZone(), 'HH:mm') : Z_ymd(r[k]);
+    });
     return r;
   });
   try { cache.put('Z_tbl_' + name, JSON.stringify(rows), Z_CACHE_SEC); } catch (e) { /* 太大就不快取 */ }

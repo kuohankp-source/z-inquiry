@@ -2,15 +2,17 @@
  * 核心：聯絡客人規則引擎。
  * 依「聯絡規則」表與本輪聯絡紀錄，算出下一步做什麼、什麼時候做。
  *
- * 聯絡規則表欄位：步驟、管道、間隔小時、下一步（步驟編號 或 「建議結案:無法聯絡」）
+ * 聯絡規則表欄位：步驟、管道、間隔（「隔天第一班」或「13 小時」）、下一步（步驟編號 或 「建議結案:無法聯絡」）
+ * 一天最多聯絡一次：初始間隔都是「隔天第一班」。
  * 聯絡紀錄結果：
- *   已傳送（Line）         → 等「間隔小時」後查看是否已讀
+ *   已傳送（Line）         → 間隔到了再查看是否已讀
  *   已傳送（簡訊）         → 簡訊看不到已讀，直接往下一步，時間從這次傳送算
  *   未讀（Line 查看後）    → 往下一步，時間從那次「已傳送」算
  *   未接通（電話）          → 往下一步，時間從這次撥打算
- *   已讀未回               → 視同已通知，等「已讀未回等待小時」後建議以「已答覆」結案
+ *   已讀未回               → 視同已通知，等「已讀未回等待」後建議以「已答覆」結案
  *   已聯絡到               → 完成，請門市結案或轉回店長
  *
+ * opts = { hasLine, readNoReplyWait, nextTime(at, 間隔) }（nextTime 由呼叫端依班次表提供）
  * 回傳：{ 類型: '聯絡'|'查看結果'|'建議結案'|'完成', 管道, 時間(Date|null), 結案類型, 說明 }
  */
 
@@ -58,7 +60,8 @@ function Z_contactPlan(rules, records, opts) {
   opts = opts || {};
   rules = Z_sortedRules(rules);
   if (!rules.length) throw new Error('聯絡規則表是空的');
-  var readWait = Number(opts.readNoReplyHours === undefined ? 13 : opts.readNoReplyHours);
+  var readWait = opts.readNoReplyWait === undefined || opts.readNoReplyWait === '' ? '隔天第一班' : opts.readNoReplyWait;
+  var next = opts.nextTime || function (at, spec) { return Z_addHours(at, Number(String(spec).replace(/[^\d.]/g, ''))); };
   var hasLine = opts.hasLine !== false;
 
   var start = Z_skipUnusable(rules, 0, hasLine);
@@ -81,7 +84,7 @@ function Z_contactPlan(rules, records, opts) {
     if (res === '未讀' || res === '未接通' || res === '已傳送') {
       if (idx < 0) continue; // 已經走完規則，後面的紀錄不再推進
       var attempt = (res === '未讀' && pending && lastSent) ? lastSent : t;
-      nextDue = Z_addHours(attempt, Number(rules[idx]['間隔小時']));
+      nextDue = next(attempt, rules[idx]['間隔']);
       var nx = Z_parseNext(rules, rules[idx]);
       if (nx.end) { idx = -1; endType = nx.endType; }
       else {
@@ -94,12 +97,12 @@ function Z_contactPlan(rules, records, opts) {
 
   if (readNoReplyAt) {
     return {
-      類型: '建議結案', 管道: '', 時間: Z_addHours(readNoReplyAt, readWait), 結案類型: '已答覆',
+      類型: '建議結案', 管道: '', 時間: next(readNoReplyAt, readWait), 結案類型: '已答覆',
       說明: '客人已讀未回，視同已通知；時間到仍未回覆可用「已答覆」結案'
     };
   }
   if (pending && idx >= 0) {
-    return { 類型: '查看結果', 管道: 'Line', 時間: Z_addHours(lastSent, Number(rules[idx]['間隔小時'])), 結案類型: '',
+    return { 類型: '查看結果', 管道: 'Line', 時間: next(lastSent, rules[idx]['間隔']), 結案類型: '',
       說明: '時間到請查看Line是否已讀／已回覆，再記錄結果' };
   }
   if (idx < 0) {
