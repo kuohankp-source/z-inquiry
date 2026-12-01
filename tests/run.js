@@ -319,6 +319,236 @@ test('流程表用到的權限都存在於權限表', () => {
   Z.Z_SEED['流程'].forEach(r => assert.ok(perms.indexOf(r[2]) >= 0, '缺權限：' + r[2]));
 });
 
+// ───────── T002 交叉檢查新增測試 ─────────
+
+// --- 補齊漏測：工作日、時限與假日 ---
+test('[T002] 工作日：連假＋週六補班交錯與跨年休假', () => {
+  const h = Z.Z_holidayMap([
+    { 日期: '2026-12-10', 類型: '休假' },
+    { 日期: '2026-12-11', 類型: '休假' },
+    { 日期: '2026-12-12', 類型: '補班' }
+  ]);
+  // 週三(12-09)進來：12-10休、12-11休、12-12補班(第1天)、12-13日休、12-14一(第2天)
+  eq(iso(Z.Z_dueWorkdays(tw('2026-12-09 14:00'), 2, h)), end('2026-12-14'));
+  // 週六補班日(12-12)進來：12-14一(第1天)、12-15二(第2天)
+  eq(iso(Z.Z_dueWorkdays(tw('2026-12-12 10:00'), 2, h)), end('2026-12-15'));
+  // 跨年：2026-12-30(三)進來，1/1(五)休假 → 12-31(第1天)、1/4(一)(第2天)
+  const ny = Z.Z_holidayMap([{ 日期: tw('2027-01-01 00:00'), 類型: '休假' }]);
+  eq(iso(Z.Z_dueWorkdays(tw('2026-12-30 16:00'), 2, ny)), end('2027-01-04'));
+});
+
+test('[T002][缺陷] 假日表：類型欄只含空白字元時應視為預設休假', () => {
+  const h = Z.Z_holidayMap([{ 日期: '2026-12-08', 類型: '   ' }]);
+  eq(Z.Z_isWorkday('2026-12-08', h), false);
+});
+
+// --- 補齊漏測：單號與權限 ---
+test('[T002] 單號：不同店別流水號獨立；非法字母應拋錯', () => {
+  const pS = Z.Z_caseIdPrefix('Q', 'S', tw('2026-12-07 09:00'));
+  const pD = Z.Z_caseIdPrefix('Q', 'D', tw('2026-12-07 09:00'));
+  eq(Z.Z_nextCaseId(pD, [pS + '01', pS + '02']), pD + '01');
+  assert.throws(() => Z.Z_caseIdPrefix('q', 'S', tw('2026-12-07 09:00')), /單據類型/);
+  assert.throws(() => Z.Z_caseIdPrefix('Q', '中', tw('2026-12-07 09:00')), /店別代碼/);
+});
+
+test('[T002] 權限：新增自訂角色欄不改程式即可運作', () => {
+  const store = memoryStore(Z);
+  const perms = store.table('權限');
+  perms.forEach(r => { r['副店長'] = (r['功能代號'] === '答覆' || r['功能代號'] === '看三店案件') ? '✓' : ''; });
+  eq(Z.Z_can(perms, '副店長', '答覆'), true);
+  eq(Z.Z_can(perms, '副店長', '作廢'), false);
+  eq(Z.Z_permsOf(perms, '副店長').join(','), '看三店案件,答覆');
+});
+
+// --- 補齊漏測：流程白名單、時限不暫停、多輪獨立、跨店與結案 ---
+test('[T002] 廠商往返：記錄廠商回覆不變狀態、不重算到期、不洩漏細節給處理紀錄', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store, tw('2026-12-07 10:00')).單號;
+  const due0 = store.getCase(id).到期時間;
+  Z.Z_doAction(store, { 單號: id, 動作: '已問廠商', 操作者: 店長, 資料: { 廠商: 'SHOEI', 內容: '進價 15000 問庫存' }, now: tw('2026-12-07 14:00') });
+  let c = Z.Z_doAction(store, { 單號: id, 動作: '記錄廠商回覆', 操作者: 店長, 資料: { 廠商: 'SHOEI', 內容: '廠商報價缺貨兩週' }, now: tw('2026-12-08 10:00') }).案件;
+  eq(c.目前狀態, '等廠商回覆');
+  eq(iso(c.到期時間), iso(due0), '記錄廠商回覆不可重算到期時間');
+  eq(store.tables['廠商紀錄'].slice(-1)[0].類型, '回覆');
+  assert.ok(store.tables['處理紀錄'].slice(-1)[0].內部說明.indexOf('缺貨') < 0, '處理紀錄不可外洩廠商內容');
+  // 改問另一家：等廠商回覆 → 待詢問廠商，仍沿用原到期時間
+  c = Z.Z_doAction(store, { 單號: id, 動作: '待問廠商', 操作者: 店長, 資料: { 廠商: 'Arai' }, now: tw('2026-12-08 15:00') }).案件;
+  eq(c.目前狀態, '待詢問廠商');
+  eq(iso(c.到期時間), iso(due0));
+});
+
+test('[T002] 結案權限與狀態：待補件可結案、非往來廠商可結案、待店長處理不能結案', () => {
+  const store = memoryStore(Z);
+  const id1 = newCase(store).單號;
+  assert.throws(() => Z.Z_doAction(store, { 單號: id1, 動作: '結案', 操作者: 門市S, 資料: { 結案類型: '客人取消' } }), /不能執行/);
+  Z.Z_doAction(store, { 單號: id1, 動作: '退回補件', 操作者: 店長, 資料: { 內部說明: '補角度' } });
+  const c1 = Z.Z_doAction(store, { 單號: id1, 動作: '結案', 操作者: 門市S, 資料: { 結案類型: '客人取消' } }).案件;
+  eq(c1.目前狀態, '結案'); eq(c1.結案類型, '客人取消');
+
+  const id2 = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id2, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: '非往來', 給客人的訊息: '抱歉目前無代理此品牌' } });
+  const c2 = Z.Z_doAction(store, { 單號: id2, 動作: '結案', 操作者: 門市S, 資料: { 結案類型: '非往來廠商' } }).案件;
+  eq(c2.結案類型, '非往來廠商');
+});
+
+test('[T002] 跨店防護：他店門市無法聯絡、結案或修改基本資料', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store).單號;
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '修改基本資料', 操作者: 門市D, 資料: { 詢問商品: '改掉' } }), /本店/);
+  Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'ok', 給客人的訊息: 'ok' } });
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '記錄聯絡', 操作者: 門市D, 資料: { 管道: '電話', 結果: '未接通' } }), /本店/);
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '結案', 操作者: 門市D, 資料: { 結案類型: '已答覆' } }), /本店/);
+});
+
+test('[T002] 客人操作：在「聯絡中」狀態也能執行已知悉與挑選項', () => {
+  const store = memoryStore(Z, { settings: { 查詢頁對外開放: '是' } });
+  const id1 = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id1, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' } });
+  Z.Z_doAction(store, { 單號: id1, 動作: '記錄聯絡', 操作者: 門市S, 資料: { 管道: 'Line', 結果: '已傳送' }, now: tw('2026-12-07 11:00') });
+  const c1 = Z.Z_doAction(store, { 單號: id1, 動作: '已知悉', 操作者: 客人 }).案件;
+  eq(c1.目前狀態, '結案'); eq(c1.結案類型, '客人已知悉');
+
+  const id2 = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id2, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b', 選項: ['L', 'XL'] } });
+  Z.Z_doAction(store, { 單號: id2, 動作: '記錄聯絡', 操作者: 門市S, 資料: { 管道: 'Line', 結果: '已傳送' }, now: tw('2026-12-07 11:00') });
+  const c2 = Z.Z_doAction(store, { 單號: id2, 動作: '挑選項', 操作者: 客人, 資料: { 選項: 'XL' } }).案件;
+  eq(c2.目前狀態, '客人已回應');
+});
+
+test('[T002] 第 2 輪聯絡次數與規則獨立從頭計算（不混用第 1 輪）', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store, tw('2026-12-07 10:00')).單號;
+  const act = (動作, 操作者, 資料, now) => Z.Z_doAction(store, { 單號: id, 動作, 操作者, 資料: 資料 || {}, now }).案件;
+  act('答覆', 店長, { 內部說明: 'r1', 給客人的訊息: 'r1' }, tw('2026-12-07 11:00'));
+  act('記錄聯絡', 門市S, { 管道: 'Line', 結果: '已傳送' }, tw('2026-12-07 12:00'));
+  act('記錄聯絡', 門市S, { 管道: 'Line', 結果: '未讀' }, tw('2026-12-08 10:00'));
+  act('記錄聯絡', 門市S, { 管道: 'Line', 結果: '已傳送' }, tw('2026-12-08 10:05'));
+  act('記錄聯絡', 門市S, { 管道: 'Line', 結果: '未讀' }, tw('2026-12-09 10:00'));
+  act('記錄聯絡', 門市S, { 管道: '電話', 結果: '未接通' }, tw('2026-12-09 10:10'));
+  act('記錄聯絡', 門市S, { 管道: '電話', 結果: '未接通' }, tw('2026-12-10 10:10'));
+  let c = act('記錄聯絡', 門市S, { 管道: '簡訊', 結果: '已傳送' }, tw('2026-12-11 10:10'));
+  assert.ok(c.建議下一步.indexOf('無法聯絡') >= 0);
+
+  // 追問進入第 2 輪並答覆
+  act('轉回店長', 門市S, { 內部說明: '客人又回來問' }, tw('2026-12-12 10:00'));
+  c = act('答覆', 店長, { 內部說明: 'r2', 給客人的訊息: 'r2' }, tw('2026-12-12 11:00'));
+  eq(c.本輪聯絡次數, 0);
+  c = act('記錄聯絡', 門市S, { 管道: 'Line', 結果: '已傳送' }, tw('2026-12-12 12:00'));
+  eq(c.本輪聯絡次數, 1);
+  assert.ok(c.建議下一步.indexOf('查看Line') >= 0, '第 2 輪應從 Line 第一步重新起算');
+});
+
+test('[T002] 沒留 Line 走完完整聯絡流程（電話×2 → 簡訊 → 建議無法聯絡）', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store, tw('2026-12-07 10:00'), { Line: '' }).單號;
+  const act = (動作, 操作者, 資料, now) => Z.Z_doAction(store, { 單號: id, 動作, 操作者, 資料: 資料 || {}, now }).案件;
+  act('答覆', 店長, { 內部說明: 'ok', 給客人的訊息: 'ok' }, tw('2026-12-07 11:00'));
+  let c = act('記錄聯絡', 門市S, { 管道: '電話', 結果: '未接通' }, tw('2026-12-07 12:00'));
+  assert.ok(c.建議下一步.indexOf('電話') >= 0);
+  c = act('記錄聯絡', 門市S, { 管道: '電話', 結果: '未接通' }, tw('2026-12-08 10:00'));
+  assert.ok(c.建議下一步.indexOf('簡訊') >= 0);
+  c = act('記錄聯絡', 門市S, { 管道: '簡訊', 結果: '已傳送' }, tw('2026-12-09 10:00'));
+  assert.ok(c.建議下一步.indexOf('無法聯絡') >= 0);
+});
+
+// --- 補齊漏測：通知排程 ---
+test('[T002] 排程：週六補班日 15:00 應發店長待問廠商；門市待辦涵蓋待補件與客人已回應', () => {
+  const h = Z.Z_holidayMap([{ 日期: '2026-12-12', 類型: '補班' }]);
+  const due = Z.Z_schedulesDue(tw('2026-12-12 15:05'), S, {}, h);
+  eq(due.length, 1); eq(due[0].名稱, '店長待問廠商');
+
+  const now = tw('2026-12-09 10:05');
+  const cases = [
+    { 單號: 'QS26120701', 店別: 'S', 客人姓名: '張三', 目前狀態: '待補件' },
+    { 單號: 'QS26120702', 店別: 'S', 客人姓名: '李四', 目前狀態: '客人已回應' },
+    { 單號: 'QS26120703', 店別: 'S', 客人姓名: '王五', 目前狀態: '待詢問廠商' },
+    { 單號: 'QS26120704', 店別: 'S', 客人姓名: '趙六', 目前狀態: '結案' }
+  ];
+  const todos = Z.Z_storeTodos(cases, 'S', now);
+  eq(todos.map(c => c.單號).join(','), 'QS26120701,QS26120702');
+});
+
+// --- 揭露規格不符或潛在缺陷的測試（若失敗保留供後續修復驗證） ---
+test('[T002][缺陷] 查詢頁對外開放為「否」時，客人不可操作非測試單（規格 4.3）', () => {
+  const store = memoryStore(Z); // 預設 查詢頁對外開放 = '否'
+  const realId = newCase(store).單號; // 非測試單
+  Z.Z_doAction(store, { 單號: realId, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' } });
+  assert.throws(() => Z.Z_doAction(store, { 單號: realId, 動作: '已知悉', 操作者: 客人 }), /測試|對外開放/);
+
+  const testId = newCase(store, null, { 是否測試單: '是' }).單號;
+  Z.Z_doAction(store, { 單號: testId, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' } });
+  eq(Z.Z_doAction(store, { 單號: testId, 動作: '已知悉', 操作者: 客人 }).案件.結案類型, '客人已知悉');
+});
+
+test('[T002][缺陷] 已「作廢」的誤建單不應被門市透過「轉回店長」復活（規格 2.3、3.2）', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id, 動作: '作廢', 操作者: 店長, 資料: { 內部說明: '重複建檔' } });
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '轉回店長', 操作者: 門市S, 資料: { 內部說明: '追問' } }), /作廢/);
+});
+
+test('[T002][缺陷] 聯絡規則：門市改傳簡訊時，不應提示「查看 Line」（規格 3.5）', () => {
+  const p = Z.Z_contactPlan(rules(), [rec('簡訊', '已傳送', '2026-12-07 10:00')], { hasLine: true });
+  assert.notStrictEqual(p.管道, 'Line');
+  assert.ok(p.說明.indexOf('Line') < 0, '改用簡訊不應要求查看 Line，實際：' + p.說明);
+});
+
+test('[T002][缺陷] 聯絡規則：客人沒留 Line 但門市改傳 Line，不應提示「查看電話是否已讀」（規格 3.5）', () => {
+  const p = Z.Z_contactPlan(rules(), [rec('Line', '已傳送', '2026-12-07 10:00')], { hasLine: false });
+  eq(p.管道, 'Line');
+  assert.ok(p.說明.indexOf('電話') < 0, '實際：' + p.說明);
+});
+
+test('[T002][缺陷] 建檔與修改基本資料：電話洗完為空或清空必填欄應被擋（規格 4.1）', () => {
+  const store = memoryStore(Z);
+  assert.throws(() => newCase(store, null, { 電話: '---' }), /電話/);
+  const id = newCase(store).單號;
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '修改基本資料', 操作者: 門市S, 資料: { 客人姓名: '   ' } }), /客人姓名/);
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '修改基本資料', 操作者: 門市S, 資料: { 電話: 'abc' } }), /電話/);
+});
+
+test('[T002][缺陷] 建檔：照片陣列只含空字串應被擋（規格 4.1 照片必填）', () => {
+  const store = memoryStore(Z);
+  assert.throws(() => newCase(store, null, { 照片: [''] }), /照片/);
+});
+
+test('[T002][缺陷] 建檔：不存在的店別代碼應被擋（避免產生孤兒單）', () => {
+  const store = memoryStore(Z);
+  assert.throws(() => Z.Z_doAction(store, { 動作: '建檔', 資料: Object.assign({ 店別: 'X' }, 新單), 操作者: 老闆 }), /店別/);
+});
+
+test('[T002][缺陷] 答覆選項前後有空白時應 trim，避免客人挑選項比對失敗', () => {
+  const store = memoryStore(Z, { settings: { 查詢頁對外開放: '是' } });
+  const id = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b', 選項: [' 黑色 ', '白色'] } });
+  const c = Z.Z_doAction(store, { 單號: id, 動作: '挑選項', 操作者: 客人, 資料: { 選項: '黑色' } }).案件;
+  eq(c.目前狀態, '客人已回應');
+});
+
+test('[T002][缺陷] 客人挑選項進入「客人已回應」後應清除殘留的下次聯絡時間', () => {
+  const store = memoryStore(Z, { settings: { 查詢頁對外開放: '是' } });
+  const id = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b', 選項: ['黑色', '白色'] } });
+  Z.Z_doAction(store, { 單號: id, 動作: '記錄聯絡', 操作者: 門市S, 資料: { 管道: 'Line', 結果: '已傳送' }, now: tw('2026-12-07 10:00') });
+  const c = Z.Z_doAction(store, { 單號: id, 動作: '挑選項', 操作者: 客人, 資料: { 選項: '黑色' }, now: tw('2026-12-07 12:00') }).案件;
+  eq(c.下次聯絡時間, '');
+});
+
+test('[T002][缺陷] 動作執行中途失敗不應殘留明細紀錄（寫入原子性）', () => {
+  const store = memoryStore(Z, { settings: { 時限_聯絡中: '格式錯誤' } });
+  const id = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' } });
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '記錄聯絡', 操作者: 門市S, 資料: { 管道: 'Line', 結果: '已傳送' } }), /看不懂/);
+  eq(store.tables['聯絡客人紀錄'].length, 0, '動作失敗不該留下孤兒聯絡紀錄');
+});
+
+test('[T002][缺陷] Discord 切段：單行超過 1900 字也應保證每段不超限', () => {
+  const singleLongLine = '• ' + 'a'.repeat(2500);
+  const parts = Z.Z_chunk(singleLongLine, 1900);
+  assert.ok(parts.length >= 2);
+  parts.forEach(p => assert.ok(p.length <= 1900, '單段長度超過 1900：' + p.length));
+});
+
 // ───────── 結果 ─────────
 console.log('\n通過 ' + results.pass + ' 項，失敗 ' + results.fail + ' 項');
 results.failures.forEach(f => console.log('✗ ' + f));
