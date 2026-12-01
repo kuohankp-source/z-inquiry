@@ -106,6 +106,18 @@ function Z_publicTemplates(rows) {
     .sort(function (a, b) { return b.使用次數 - a.使用次數; });
 }
 
+/** 前台需要的選項（home 與 case 都附上，從通知連結直接開詳情也拿得到） */
+function Z_frontOptions(s) {
+  var open = Z_truthy(s['查詢頁對外開放']);
+  return {
+    結案類型: Z_splitList(s['門市可用結案類型']),
+    聯絡結果: Z_CONTACT_RESULTS,
+    照片上限: Number(s['照片上限'] || 3),
+    查詢頁對外開放: open,
+    查詢頁網址: open ? String(s['查詢頁網址'] || '') : ''
+  };
+}
+
 function Z_rowsFor(store, table, id) {
   return store.table(table).filter(function (r) { return String(r['單號']) === String(id); });
 }
@@ -165,13 +177,7 @@ var Z_API_HANDLERS = {
     return {
       now: ctx.now.toISOString(), user: ctx.user, perms: ctx.perms, todos: Z_sortTodos(todos),
       templates: Z_publicTemplates(store.table('常用模組')).filter(function (t) { return t.類別 === '門市提問'; }),
-      options: {
-        結案類型: Z_splitList(s['門市可用結案類型']),
-        聯絡結果: Z_CONTACT_RESULTS,
-        照片上限: Number(s['照片上限'] || 3),
-        查詢頁對外開放: Z_truthy(s['查詢頁對外開放']),
-        查詢頁網址: Z_truthy(s['查詢頁對外開放']) ? String(s['查詢頁網址'] || '') : ''
-      }
+      options: Z_frontOptions(s)
     };
   },
 
@@ -221,7 +227,8 @@ var Z_API_HANDLERS = {
         return { 第幾輪: Number(r['第幾輪']), 類型: String(r['類型']), 選擇的選項: String(r['選擇的選項'] || ''),
           意見: String(r['意見'] || ''), 時間: Z_iso(r['時間']) };
       }),
-      actions: Z_allowedActions(c, ctx)
+      actions: Z_allowedActions(c, ctx),
+      options: Z_frontOptions(ctx.settings)
     };
     if (ctx.perms.indexOf('看廠商細節') >= 0) {
       out.vendor = Z_rowsFor(store, '廠商紀錄', id).map(function (r) {

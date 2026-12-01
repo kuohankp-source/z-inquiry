@@ -763,6 +763,18 @@
 
     updateChrome();
     renderHomeView();
+
+    // Discord 通知的單號連結（#/case/單號）：登入後直接打開那張單
+    const deepId = takeDeepLinkCaseId();
+    if (deepId) await navigateToCase(deepId);
+  }
+
+  /** 讀出網址 #/case/單號 並清掉，避免重新整理後又跳一次 */
+  function takeDeepLinkCaseId() {
+    const m = String(location.hash || '').match(/^#\/case\/([A-Za-z0-9]+)$/);
+    if (!m) return '';
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { location.hash = ''; }
+    return decodeURIComponent(m[1]);
   }
 
   function renderCaseSummaryCard(item) {
@@ -1379,6 +1391,7 @@
     }
 
     state.currentCaseData = res;
+    if (res.options) state.options = Object.assign({}, DEFAULT_OPTIONS, state.options, res.options);
     renderCaseDetailView();
   }
 
@@ -2541,6 +2554,13 @@
   async function boot() {
     registerServiceWorker();
     bindIdleListeners();
+
+    // 已登入時點了另一個單號連結（同一個分頁換網址）
+    window.addEventListener('hashchange', () => {
+      if (!getSession() || !state.homeLoaded) return;
+      const id = takeDeepLinkCaseId();
+      if (id) navigateToCase(id);
+    });
 
     // 若網址帶 ?mock=1&mockDevice=1，自動啟用模擬裝置方便測試（不寫入 localStorage）
     if (state.isMock) {
