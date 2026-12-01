@@ -52,4 +52,4 @@
 - GitHub：https://github.com/kuohankp-source/z-inquiry（公開，main 受保護需 PR）
 - clasp 在 PowerShell 要打 `clasp.cmd`（系統擋 .ps1）；`.clasp.json` 指向 `backend/`，時區 Asia/Taipei
 - gh 在 `C:\Program Files\GitHub CLI\gh.exe`
-- 待老闆回覆：`回報/階段0_待老闆決定.md`（Q1～Q23），回覆後先改規格書再進階段 1
+- 老闆已回覆 `回報/階段0_待老闆決定.md`，已併入規格書 v1.1
