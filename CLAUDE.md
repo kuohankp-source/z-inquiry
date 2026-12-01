@@ -40,7 +40,7 @@
 - 每次修改後跑 `tests/` 的流程測試。
 - 改規格先改 `規格/規格書.md`，再改程式。
 
-## 目前階段：0 準備
+## 階段 0 準備（已完成）
 - [x] git init，建立 `.gitignore`、資料夾結構，第一次 commit
 - [x] 建 GitHub 儲存庫（公開；程式碼內不放密碼、webhook、客人資料）並推上去，main 設為受保護
 - [x] 確認 `agy --version`，在本資料夾做一次派工小測試
@@ -53,3 +53,14 @@
 - clasp 在 PowerShell 要打 `clasp.cmd`（系統擋 .ps1）；`.clasp.json` 指向 `backend/`，時區 Asia/Taipei
 - gh 在 `C:\Program Files\GitHub CLI\gh.exe`
 - 老闆已回覆 `回報/階段0_待老闆決定.md`，已併入規格書 v1.1
+
+## 目前階段：1 核心（支線 claude/stage1）
+- [x] 單號、狀態流轉（流程表驅動）、權限表、聯絡規則、工作日與到期、通知排程
+- [x] 流程測試 `node tests/run.js`（記憶體版試算表，不碰真試算表）
+- [x] 派工 T002 交叉檢查，修正 24 條意見中的錯誤與風險
+- [x] 老闆在試算表執行「Z專案 → 初始化／補齊工作表」
+- [x] 門市逾時改當班次、聯絡改一天一次（隔天第一班）、門市休業表
+- [x] 老闆跑「Z專案 → 自我檢查」：全部通過（2026-12-02）
+- 留給階段 2：登入（讀店面知識系統 users/devices，只讀）、schema「人員」→「角色調整」、移除 Z 的「裝置」表
+- 留給階段 3：封存與每週觸發器
+- 店面知識系統試算表 ID：1n-mmjrAKAPaqDUJbyx-R-F1glmZSWTUciqeU0jmkL0A（只讀；password 欄不要讀進對話）
