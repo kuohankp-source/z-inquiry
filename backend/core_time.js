@@ -9,7 +9,9 @@ var Z_DAY_MS = 86400000;
 
 /** Date → 'YYYY-MM-DD'（台灣日期） */
 function Z_ymd(d) {
-  return new Date(Z_toDate(d).getTime() + Z_TZ_OFFSET_MS).toISOString().slice(0, 10);
+  var t = Z_toDate(d);
+  if (!t) throw new Error('日期看不懂：「' + d + '」');
+  return new Date(t.getTime() + Z_TZ_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 /** 台灣時間的「幾點」(0-23) */
@@ -42,24 +44,42 @@ function Z_addHours(d, h) {
   return new Date(Z_toDate(d).getTime() + Number(h) * 3600000);
 }
 
-/** 試算表讀出的值可能是 Date 或字串，統一成 Date；空值回傳 null */
-function Z_toDate(v) {
-  if (v === null || v === undefined || v === '') return null;
-  if (v instanceof Date) return v;
-  if (Object.prototype.toString.call(v) === '[object Date]') return new Date(v.getTime());
-  return new Date(v);
+function Z_isDateObj(v) {
+  return Object.prototype.toString.call(v) === '[object Date]';
 }
 
-/** 假日表列 → { 'YYYY-MM-DD': '休假' | '補班' } */
+/**
+ * 試算表讀出的值可能是 Date 或字串，統一成 Date。
+ * 空值或看不懂的值回傳 null。沒有時區的字串（如 '2026-12-09 10:00'）一律當台灣時間。
+ */
+function Z_toDate(v) {
+  if (v === null || v === undefined || v === '') return null;
+  var d;
+  if (Z_isDateObj(v)) d = new Date(v.getTime());
+  else {
+    var s = String(v).trim();
+    var m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+    d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) - Z_TZ_OFFSET_MS)
+      : new Date(s);
+  }
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/** 假日表列 → { 'YYYY-MM-DD': '休假' | '補班' }；類型空白視為休假 */
 function Z_holidayMap(rows) {
   var map = {};
   (rows || []).forEach(function (r) {
-    if (!r['日期']) return;
-    var ymd = (r['日期'] instanceof Date || Object.prototype.toString.call(r['日期']) === '[object Date]')
-      ? Z_ymd(r['日期']) : String(r['日期']).trim().replace(/\//g, '-');
-    var parts = ymd.split('-');
-    if (parts.length === 3) ymd = parts[0] + '-' + ('0' + parts[1]).slice(-2) + '-' + ('0' + parts[2]).slice(-2);
-    map[ymd] = String(r['類型'] || '休假').trim();
+    var raw = r['日期'];
+    if (raw === undefined || raw === null || String(raw).trim() === '') return;
+    var ymd;
+    if (Z_isDateObj(raw)) ymd = Z_ymd(raw);
+    else {
+      var m = String(raw).trim().match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+      if (!m) throw new Error('假日表日期看不懂：「' + raw + '」');
+      ymd = m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+    }
+    var type = String(r['類型'] === undefined || r['類型'] === null ? '' : r['類型']).trim();
+    map[ymd] = type || '休假';
   });
   return map;
 }

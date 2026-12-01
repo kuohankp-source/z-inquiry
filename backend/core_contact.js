@@ -4,7 +4,8 @@
  *
  * 聯絡規則表欄位：步驟、管道、間隔小時、下一步（步驟編號 或 「建議結案:無法聯絡」）
  * 聯絡紀錄結果：
- *   已傳送（Line/簡訊送出）→ 等「間隔小時」後查看結果
+ *   已傳送（Line）         → 等「間隔小時」後查看是否已讀
+ *   已傳送（簡訊）         → 簡訊看不到已讀，直接往下一步，時間從這次傳送算
  *   未讀（Line 查看後）    → 往下一步，時間從那次「已傳送」算
  *   未接通（電話）          → 往下一步，時間從這次撥打算
  *   已讀未回               → 視同已通知，等「已讀未回等待小時」後建議以「已答覆」結案
@@ -30,9 +31,11 @@ function Z_sortedRules(rules) {
   return (rules || []).slice().sort(function (a, b) { return Number(a['步驟']) - Number(b['步驟']); });
 }
 
-/** 從 idx 開始，跳過不能用的管道（客人沒留 Line 就跳過 Line） */
+/** 從 idx 開始，跳過不能用的管道（客人沒留 Line 就跳過 Line）；防止規則表設成循環 */
 function Z_skipUnusable(rules, idx, hasLine) {
+  var guard = 0;
   while (idx >= 0 && idx < rules.length && !hasLine && rules[idx]['管道'] === 'Line') {
+    if (++guard > rules.length) throw new Error('聯絡規則的「下一步」繞成圈了，請檢查聯絡規則表');
     var nx = Z_parseNext(rules, rules[idx]);
     if (nx.end) return { idx: -1, endType: nx.endType };
     idx = nx.idx;
@@ -73,8 +76,9 @@ function Z_contactPlan(rules, records, opts) {
     }
     if (res === '已讀未回') { readNoReplyAt = t; pending = false; continue; }
     readNoReplyAt = null;
-    if (res === '已傳送') { lastSent = t; pending = true; continue; }
-    if (res === '未讀' || res === '未接通') {
+    // 只有 Line 看得到已讀：傳 Line 後先等時間到再查看；簡訊看不到，傳出去就當作這一步做完了
+    if (res === '已傳送' && r['管道'] === 'Line') { lastSent = t; pending = true; continue; }
+    if (res === '未讀' || res === '未接通' || res === '已傳送') {
       if (idx < 0) continue; // 已經走完規則，後面的紀錄不再推進
       var attempt = (res === '未讀' && pending && lastSent) ? lastSent : t;
       nextDue = Z_addHours(attempt, Number(rules[idx]['間隔小時']));
@@ -95,15 +99,8 @@ function Z_contactPlan(rules, records, opts) {
     };
   }
   if (pending && idx >= 0) {
-    var cur = rules[idx];
-    var due = Z_addHours(lastSent, Number(cur['間隔小時']));
-    var after = Z_parseNext(rules, cur);
-    if (after.end && cur['管道'] !== 'Line') {
-      return { 類型: '建議結案', 管道: '', 時間: due, 結案類型: after.endType,
-        說明: '聯絡流程已走完，時間到仍未聯絡到可用「' + after.endType + '」結案' };
-    }
-    return { 類型: '查看結果', 管道: cur['管道'], 時間: due, 結案類型: '',
-      說明: '時間到請查看' + cur['管道'] + '是否已讀／已回覆，再記錄結果' };
+    return { 類型: '查看結果', 管道: 'Line', 時間: Z_addHours(lastSent, Number(rules[idx]['間隔小時'])), 結案類型: '',
+      說明: '時間到請查看Line是否已讀／已回覆，再記錄結果' };
   }
   if (idx < 0) {
     return { 類型: '建議結案', 管道: '', 時間: nextDue, 結案類型: endType || '無法聯絡',

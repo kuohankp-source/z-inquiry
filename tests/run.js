@@ -154,7 +154,7 @@ test('完整流程：問廠商 → 退回補件 → 補件 → 答覆 → 聯絡
 });
 
 test('客人：有選項時只能挑選項、不能已知悉；挑完回門市', () => {
-  const store = memoryStore(Z);
+  const store = memoryStore(Z, { settings: { 查詢頁對外開放: '是' } });
   const id = newCase(store).單號;
   Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b', 選項: ['黑色', '白色'] } });
   assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '已知悉', 操作者: 客人 }), /本輪無選項/);
@@ -165,7 +165,7 @@ test('客人：有選項時只能挑選項、不能已知悉；挑完回門市',
   assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '挑選項', 操作者: 客人, 資料: { 選項: '黑色' } }), /不能執行/, '送出後不能改');
 });
 test('客人：沒選項時已知悉 → 結案（客人已知悉）', () => {
-  const store = memoryStore(Z);
+  const store = memoryStore(Z, { settings: { 查詢頁對外開放: '是' } });
   const id = newCase(store).單號;
   Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' } });
   const c = Z.Z_doAction(store, { 單號: id, 動作: '已知悉', 操作者: 客人 }).案件;
@@ -173,7 +173,7 @@ test('客人：沒選項時已知悉 → 結案（客人已知悉）', () => {
   eq(c.結案類型, '客人已知悉');
 });
 test('客人：選項功能關閉時不能挑選項', () => {
-  const store = memoryStore(Z, { settings: { 選項挑選功能: '否' } });
+  const store = memoryStore(Z, { settings: { 選項挑選功能: '否', 查詢頁對外開放: '是' } });
   const id = newCase(store).單號;
   Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b', 選項: ['x'] } });
   assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '挑選項', 操作者: 客人, 資料: { 選項: 'x' } }), /選項功能開啟/);
@@ -280,7 +280,7 @@ test('排程：23:00 店長總結每天都發', () => {
 });
 
 test('通知內容：只發有待辦的門市；聯絡中未到時間不列；0 件總結也發', () => {
-  const now = tw('2026-12-09 10:05');
+  const now = tw('2026-12-09 16:05');
   const cases = [
     { 單號: 'QS26120701', 店別: 'S', 客人姓名: '王小明', 詢問商品: 'RX-7X', 目前狀態: '待聯絡客人', 到期時間: Z.Z_endOfDay('2026-12-10') },
     { 單號: 'QS26120702', 店別: 'S', 客人姓名: '陳', 目前狀態: '聯絡中', 下次聯絡時間: tw('2026-12-11 09:00'), 建議下一步: '請用電話' },
@@ -488,9 +488,10 @@ test('[T002][缺陷] 已「作廢」的誤建單不應被門市透過「轉回�
 });
 
 test('[T002][缺陷] 聯絡規則：門市改傳簡訊時，不應提示「查看 Line」（規格 3.5）', () => {
+  // Claude 調整：簡訊看不到已讀，不應出現「查看是否已讀」；下一步照規則（步驟 2 再傳 Line）是正確的
   const p = Z.Z_contactPlan(rules(), [rec('簡訊', '已傳送', '2026-12-07 10:00')], { hasLine: true });
-  assert.notStrictEqual(p.管道, 'Line');
-  assert.ok(p.說明.indexOf('Line') < 0, '改用簡訊不應要求查看 Line，實際：' + p.說明);
+  assert.notStrictEqual(p.類型, '查看結果', '改用簡訊不應要求查看是否已讀，實際：' + p.說明);
+  eq(iso(p.時間), iso(tw('2026-12-07 23:00')));
 });
 
 test('[T002][缺陷] 聯絡規則：客人沒留 Line 但門市改傳 Line，不應提示「查看電話是否已讀」（規格 3.5）', () => {
@@ -547,6 +548,53 @@ test('[T002][缺陷] Discord 切段：單行超過 1900 字也應保證每段不
   const parts = Z.Z_chunk(singleLongLine, 1900);
   assert.ok(parts.length >= 2);
   parts.forEach(p => assert.ok(p.length <= 1900, '單段長度超過 1900：' + p.length));
+});
+
+
+// ───────── Claude 修正後補充測試 ─────────
+test('排程：23 點總結漏跑，00:30 仍補發（算前一天）', () => {
+  const due = Z.Z_schedulesDue(tw('2026-12-10 00:30'), S, {}, {});
+  eq(due.length, 1); eq(due[0].名稱, '店長總結'); eq(due[0].日期, '2026-12-09');
+  eq(Z.Z_schedulesDue(tw('2026-12-10 01:10'), S, {}, {}).length, 0);
+});
+test('逾時：設了打烊時間，半夜到期的下次聯絡延到隔天才算逾時', () => {
+  const c = { 目前狀態: '聯絡中', 到期時間: '', 下次聯絡時間: tw('2026-12-09 23:00') };
+  eq(Z.Z_isOverdue(c, tw('2026-12-10 10:00'), {}), true, '沒設打烊：隔天早上就逾時');
+  eq(Z.Z_isOverdue(c, tw('2026-12-10 10:00'), { 打烊時間: '22' }), false);
+  eq(Z.Z_isOverdue(c, tw('2026-12-11 00:01'), { 打烊時間: '22' }), true);
+});
+test('聯絡次數：Line 已傳送後已聯絡到只算 1 次；查看結果不算', () => {
+  eq(Z.Z_countAttempts([{ 管道: 'Line', 結果: '已傳送' }, { 管道: 'Line', 結果: '已聯絡到' }]), 1);
+  eq(Z.Z_countAttempts([{ 管道: 'Line', 結果: '已傳送' }, { 管道: 'Line', 結果: '未讀' }, { 管道: '電話', 結果: '未接通' }]), 2);
+  eq(Z.Z_countAttempts([{ 管道: '電話', 結果: '已聯絡到' }]), 1);
+});
+test('照片只有建檔、補件、追問能附', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store).單號;
+  assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '作廢', 操作者: 店長, 資料: { 內部說明: 'x', 照片: ['p'] } }), /不能附照片/);
+});
+test('選項功能關閉後，已附選項的單客人仍可按已知悉（不卡死）', () => {
+  const store = memoryStore(Z, { settings: { 查詢頁對外開放: '是' } });
+  const id = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b', 選項: ['x'] } });
+  store.tables['系統設定'].find(r => r['設定名稱'] === '選項挑選功能')['值'] = '否';
+  eq(Z.Z_doAction(store, { 單號: id, 動作: '已知悉', 操作者: 客人 }).案件.結案類型, '客人已知悉');
+});
+test('聯絡規則設成循環會明確報錯，不會卡住', () => {
+  const loop = [{ 步驟: 1, 管道: 'Line', 間隔小時: 13, 下一步: '2' }, { 步驟: 2, 管道: 'Line', 間隔小時: 13, 下一步: '1' }];
+  assert.throws(() => Z.Z_contactPlan(loop, [], { hasLine: false }), /繞成圈/);
+});
+test('日期字串沒有時區時當台灣時間；看不懂的日期回傳 null', () => {
+  eq(iso(Z.Z_toDate('2026-12-09 10:00')), iso(tw('2026-12-09 10:00')));
+  eq(Z.Z_toDate('不是日期'), null);
+});
+test('結案後清掉下次聯絡時間', () => {
+  const store = memoryStore(Z);
+  const id = newCase(store).單號;
+  Z.Z_doAction(store, { 單號: id, 動作: '答覆', 操作者: 店長, 資料: { 內部說明: 'a', 給客人的訊息: 'b' } });
+  Z.Z_doAction(store, { 單號: id, 動作: '記錄聯絡', 操作者: 門市S, 資料: { 管道: 'Line', 結果: '已傳送' } });
+  const c = Z.Z_doAction(store, { 單號: id, 動作: '結案', 操作者: 門市S, 資料: { 結案類型: '已答覆' } }).案件;
+  eq(c.下次聯絡時間, ''); eq(c.建議下一步, '');
 });
 
 // ───────── 結果 ─────────
