@@ -52,6 +52,8 @@
 - GitHub：https://github.com/kuohankp-source/z-inquiry（公開，main 受保護需 PR）
 - clasp 在 PowerShell 要打 `clasp.cmd`（系統擋 .ps1）；`.clasp.json` 指向 `backend/`，時區 Asia/Taipei
 - gh 在 `C:\Program Files\GitHub CLI\gh.exe`
+- 後端網址（部署 ID 固定，更新用 `clasp.cmd update-deployment AKfycbxHCmWRi-wgxq-3skANBPSEPAHHSNVCGuSRWmnA1O099i2lCgl5pTD7qNiaT0Mm09c`）：https://script.google.com/macros/s/AKfycbxHCmWRi-wgxq-3skANBPSEPAHHSNVCGuSRWmnA1O099i2lCgl5pTD7qNiaT0Mm09c/exec
+- Antigravity 平行工作：`git worktree add .worktrees/T### -b agy/T###`，在該資料夾執行 agy
 - 老闆已回覆 `回報/階段0_待老闆決定.md`，已併入規格書 v1.1
 
 ## 目前階段：1 核心（支線 claude/stage1）

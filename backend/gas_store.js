@@ -146,6 +146,21 @@ function Z_sheetStore() {
     },
     openCases: function () {
       return Z_readRows('案件').filter(function (c) { return c['目前狀態'] !== Z_CLOSED; });
+    },
+    allCases: function () {
+      return Z_readRows('案件');
+    },
+    /** 找 keyCol 等於 keyVal 的那一列，只改 patch 裡的欄位 */
+    updateRow: function (name, keyCol, keyVal, patch) {
+      var sh = Z_sheet(name), head = Z_SCHEMA[name];
+      var col = head.indexOf(keyCol) + 1;
+      var hit = sh.getRange(1, col, sh.getMaxRows(), 1).createTextFinder(String(keyVal)).matchEntireCell(true).findNext();
+      if (!hit || hit.getRow() === 1) throw new Error('找不到 ' + keyCol + '＝' + keyVal);
+      Object.keys(patch).forEach(function (k) {
+        var c = head.indexOf(k) + 1;
+        if (c > 0) sh.getRange(hit.getRow(), c).setValue(patch[k]);
+      });
+      if (Z_CACHED_TABLES.indexOf(name) >= 0) Z_clearCache();
     }
   };
 }

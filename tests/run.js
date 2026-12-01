@@ -632,6 +632,9 @@ test('結案後清掉下次聯絡時間', () => {
   eq(c.下次聯絡時間, ''); eq(c.建議下一步, '');
 });
 
+// ───────── 前台 API ─────────
+require('./api_tests')(Z);
+
 // ───────── 結果 ─────────
 console.log('\n通過 ' + results.pass + ' 項，失敗 ' + results.fail + ' 項');
 results.failures.forEach(f => console.log('✗ ' + f));
