@@ -41,8 +41,8 @@
 - 改規格先改 `規格/規格書.md`，再改程式。
 
 ## 目前階段：0 準備
-- [ ] git init，建立 `.gitignore`、資料夾結構，第一次 commit
-- [ ] 建 GitHub 儲存庫（私人）並推上去，main 設為受保護
+- [x] git init，建立 `.gitignore`、資料夾結構，第一次 commit
+- [ ] 建 GitHub 儲存庫（公開；程式碼內不放密碼、webhook、客人資料）並推上去，main 設為受保護
 - [ ] 確認 `agy --version`，在本資料夾做一次派工小測試
 - [ ] clasp 登入（Gemini AI Pro 帳號），建立新的 Apps Script 專案與試算表
 - [ ] 派工：請 Antigravity 審閱 `規格/規格書.md`，意見寫進 `回報/T001_規格審稿.md`
