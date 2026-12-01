@@ -6,6 +6,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Z專案')
     .addItem('清除快取（改完設定後按）', 'Z_clearCache')
     .addItem('立刻檢查一次排程', 'Z_hourlyTick')
+    .addItem('自我檢查（跑一張測試單後自動刪除）', 'Z_selfTest')
     .addSeparator()
     .addItem('初始化／補齊工作表', 'setupZ')
     .addItem('安裝每小時排程', 'Z_installTriggers')
