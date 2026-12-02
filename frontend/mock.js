@@ -962,13 +962,6 @@
             message: MOCK_DEVICE_INVALID_MSG
           };
         }
-        if (dt === 'mock_boss_device') {
-          return {
-            ok: false,
-            error: 'forbidden',
-            message: '這台裝置未綁定門市，門市同事不能在此裝置登入'
-          };
-        }
         if (db.failCount >= 5) {
           return {
             ok: false,
@@ -987,14 +980,19 @@
             message: '人員代碼或密碼錯誤，請再試一次（模擬帳號：門市 A01 / 1234；店長 S / 9999）'
           };
         }
+        // 沒綁門市的裝置：店長、老闆可以登入，門市同事不行（與後端相同）
+        const unbound = dt === 'mock_boss_device';
+        if (unbound && !(account.perms || []).includes('看三店案件')) {
+          return { ok: false, error: 'forbidden', message: '這台裝置沒有綁定門市，門市同事請改用店內平板或門市手機登入' };
+        }
         db.failCount = 0;
         const session = 'mock_sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         const userObj = {
           code: account.code,
           name: account.name,
           role: account.role,
-          store: account.store,
-          storeName: account.storeName
+          store: unbound ? '' : account.store,
+          storeName: unbound ? '' : account.storeName
         };
         db.sessions[session] = Object.assign({}, userObj, { perms: clone(account.perms) });
         return {
