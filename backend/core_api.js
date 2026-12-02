@@ -139,6 +139,8 @@ function Z_frontOptions(s) {
     聯絡結果: Z_CONTACT_RESULTS,
     照片上限: Number(s['照片上限'] || 3),
     廠商照片上限: Number(s['廠商照片上限'] || 8),
+    店家名稱: String(s['店家名稱'] || '真田騎士用品'),
+    確認訊息結尾: String(s['確認訊息結尾'] || '我們會盡快為您確認，有結果會立即通知您，謝謝！'),
     查詢頁對外開放: open,
     查詢頁網址: open ? String(s['查詢頁網址'] || '') : ''
   };
