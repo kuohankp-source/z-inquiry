@@ -84,7 +84,7 @@ module.exports = function (Z) {
     call(env, { action: 'act', session: boss, id: r.id, 動作: '答覆', 資料: { 內部說明: '有貨', 給客人的訊息: '您好，有貨' } });
     const h = call(env, { action: 'home', session: s });
     eq(h.todos.length, 1); eq(h.todos[0].目前狀態, '待聯絡客人');
-    eq(h.options.查詢頁對外開放, false); eq(h.options.查詢頁網址, '');
+    eq(h.options.查詢頁對外開放, false); eq(h.options.查詢頁網址, 'https://kuohankp-source.github.io/z-inquiry/q/');
     eq(JSON.stringify(h.options.結案類型), JSON.stringify(['已答覆', '無法聯絡', '客人取消', '非往來廠商']));
   });
   test('API 案件詳情：門市的可用動作、看不到廠商紀錄；店長看得到', () => {
@@ -437,6 +437,75 @@ module.exports = function (Z) {
     const f = (w, h) => { const r = Z.Z_archiveSchedule({ 封存_星期: w, 封存_整點: h }); return r.星期 + '/' + r.整點; };
     eq(f('一', '4'), '1/4'); eq(f('週日', '3'), '0/3'); eq(f('星期六', '23'), '6/23'); eq(f('天', '0'), '0/0');
     eq(f('', ''), '1/4'); eq(f('八', '25'), '1/4'); eq(f('三', '4.5'), '3/4');
+  });
+
+  // ───── 客人查詢頁（規格 4.3） ─────
+  const track = (env, id, phone) => call(env, { action: 'track', id, phone });
+  test('客人查詢：單號＋完整手機（有沒有 - 都行）；錯誤不透露哪個錯；錯 5 次鎖住', () => {
+    const { env, s } = setup();
+    const id = create(env, s, { 是否測試單: '是' }).id;
+    const v = track(env, id.toLowerCase(), '0912345678').view;
+    eq(v.單號, id); eq(v.對外狀態, '查詢確認中'); eq(v.門市, '中友店'); eq(v.客人, '王○');
+    eq(JSON.stringify(v.進度), JSON.stringify(['已收到', '查詢確認中', '已有回覆', '已結案'])); eq(v.進度位置, 1);
+    eq(track(env, id, '0912-345-678').view.單號, id);
+    const e1 = fails(env, { action: 'track', id, phone: '0912345679' }, 'track_failed');
+    const e2 = fails(env, { action: 'track', id: 'QS99999999', phone: '0912345678' }, 'track_failed');
+    eq(e1.message, e2.message);
+    fails(env, { action: 'track', id, phone: '5678' }, 'track_failed');
+    for (let i = 0; i < 3; i++) fails(env, { action: 'track', id, phone: '0900000000' }, 'track_failed');
+    fails(env, { action: 'track', id, phone: '0912345678' }, 'login_locked');
+  });
+  test('客人查詢：不給照片、電話、內部說明、廠商紀錄、人員代碼', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s, { 是否測試單: '是' }).id;
+    call(env, { action: 'act', session: boss, id, 動作: '已問廠商', 資料: { 廠商: '秘密廠商', 內容: '進價多少' } });
+    call(env, { action: 'act', session: boss, id, 動作: '記錄廠商回覆', 資料: { 廠商: '秘密廠商', 內容: '進價 1200' } });
+    call(env, { action: 'act', session: boss, id, 動作: '答覆', 資料: { 內部說明: '內部備註不可外流', 給客人的訊息: '您好，L 號有現貨' } });
+    const v = track(env, id, '0912345678').view;
+    const txt = JSON.stringify(v);
+    ['秘密廠商', '進價', '內部備註', '0912345678', 'A01', 'mock', '王小明', '照片'].forEach(w => assert.ok(txt.indexOf(w) < 0, '不該出現：' + w));
+    eq(v.訊息.length, 1); eq(v.訊息[0].內容, '您好，L 號有現貨'); eq(v.對外狀態, '已有回覆'); eq(v.進度位置, 2);
+  });
+  test('客人查詢：未開放時真實案件擋下、測試單可用；開放後都可用', () => {
+    const { env, s } = setup();
+    const real = create(env, s).id;
+    fails(env, { action: 'track', id: real, phone: '0912345678' }, 'not_open');
+    env.store.tables['系統設定'].find(r => r.設定名稱 === '查詢頁對外開放').值 = '是';
+    eq(track(env, real, '0912345678').view.單號, real);
+  });
+  test('客人查詢：已知悉 → 結案；挑選項 → 客人已回應，不能再改', () => {
+    const { env, s, boss } = setup();
+    const a = create(env, s, { 是否測試單: '是' }).id, b = create(env, s, { 是否測試單: '是' }).id;
+    eq(track(env, a, '0912345678').view.可執行.length, 0, '店長還沒答覆不能按');
+    call(env, { action: 'act', session: boss, id: a, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: '有貨' } });
+    call(env, { action: 'act', session: boss, id: b, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: '有黑白', 選項: ['黑', '白'] } });
+    eq(JSON.stringify(track(env, a, '0912345678').view.可執行), JSON.stringify(['已知悉']));
+    const va = call(env, { action: 'track_act', id: a, phone: '0912345678', 動作: '已知悉' }).view;
+    eq(va.已結案, true); eq(va.對外狀態, '已結案'); eq(env.store.getCase(a).結案類型, '客人已知悉');
+    const vb0 = track(env, b, '0912345678').view;
+    eq(JSON.stringify(vb0.選項), JSON.stringify(['黑', '白']));
+    fails(env, { action: 'track_act', id: b, phone: '0912345678', 動作: '挑選項', 選項: '紅' }, 'invalid');
+    const vb = call(env, { action: 'track_act', id: b, phone: '0912345678', 動作: '挑選項', 選項: '白', 意見: '週六去拿' }).view;
+    eq(vb.對外狀態, '已收到您的選擇'); eq(vb.進度位置, 2); eq(vb.已回應.選項, '白'); eq(vb.可執行.length, 0);
+    fails(env, { action: 'track_act', id: b, phone: '0912345678', 動作: '挑選項', 選項: '黑' }, 'invalid');
+    fails(env, { action: 'track_act', id: b, phone: '0912345678', 動作: '結案' }, 'invalid');
+    fails(env, { action: 'track_act', id: b, phone: '0900000000', 動作: '已知悉' }, 'track_failed');
+  });
+  test('客人查詢：封存的單顯示已結案、不能操作；門市電話與 LINE 從店別表來', () => {
+    const { env, s, boss } = setup();
+    env.store.tables['店別'][0].電話 = '04-2222-3333'; env.store.tables['店別'][0].LINE網址 = 'https://lin.ee/abc';
+    const id = closedCase(env, s, boss);
+    env.store.tables['案件'].find(c => c.單號 === id).是否測試單 = '是';
+    setClosedAt(env, id, tw('2026-09-01 11:00'));
+    Z.Z_runArchive(env.store, now, false);
+    const v = track(env, id, '0912345678').view;
+    eq(v.已結案, true); eq(v.可執行.length, 0); eq(v.訊息[0].內容, '您好');
+    eq(v.門市電話, '04-2222-3333'); eq(v.門市LINE, 'https://lin.ee/abc');
+    fails(env, { action: 'track_act', id, phone: '0912345678', 動作: '已知悉' }, 'invalid');
+  });
+  test('對外狀態可依單據類型個別設定', () => {
+    eq(Z.Z_publicStatus('送修中', { '對外狀態_送修中': 'A', '對外狀態_F_送修中': 'B' }, 'F'), 'B');
+    eq(Z.Z_publicStatus('送修中', { '對外狀態_送修中': 'A' }, 'F'), 'A');
   });
 
   test('API 待辦排序：逾時優先', () => {

@@ -93,8 +93,13 @@
       },
       '照片上限': 3,
       '廠商照片上限': 8,
-      '查詢頁對外開放': false,
-      '查詢頁網址': ''
+      // 模擬模式直接開放查詢頁，方便看客人畫面（網址指向本機的 q/，帶 mock=1）
+      '查詢頁對外開放': true,
+      '查詢頁網址': (function () {
+        try {
+          return global.location.origin + global.location.pathname.replace(/[^/]*$/, '') + 'q/?mock=1';
+        } catch (e) { return ''; }
+      })()
     };
 
     const templates = [
@@ -856,6 +861,72 @@
     return list.map(toSummary);
   }
 
+  // ───── 客人查詢頁（規格 4.3） ─────
+  const TRACK_STATUS = {
+    '待店長處理': '查詢確認中', '待詢問廠商': '查詢確認中', '等廠商回覆': '查詢確認中', '待補件': '查詢確認中',
+    '待聯絡客人': '已有回覆', '聯絡中': '已有回覆', '客人已回應': '已收到您的選擇', '結案': '已結案'
+  };
+  const TRACK_STEPS = [['已收到'], ['查詢確認中'], ['已有回覆', '已收到您的選擇'], ['已結案']];
+  const STORE_INFO = {
+    S: { name: '中友', phone: '04-2222-0001', line: 'https://line.me/R/ti/p/@example' },
+    D: { name: '北屯', phone: '04-2222-0002', line: '' },
+    M: { name: '松竹', phone: '04-2222-0003', line: '' }
+  };
+  const trackFails = {};
+
+  function digitsOf(v) { return String(v || '').replace(/[^0-9]/g, ''); }
+
+  function trackFind(payload) {
+    const id = String(payload.id || '').trim().toUpperCase();
+    const phone = digitsOf(payload.phone);
+    if (!id || !phone) return { err: { ok: false, error: 'track_failed', message: '請輸入單號和手機號碼' } };
+    if ((trackFails[id] || 0) >= 5) return { err: { ok: false, error: 'login_locked', message: '輸入錯誤太多次，請 15 分鐘後再試' } };
+    const c = db.cases.find((x) => x['單號'] === id);
+    if (!c || phone.length < 8 || digitsOf(c['電話']) !== phone) {
+      trackFails[id] = (trackFails[id] || 0) + 1;
+      return { err: { ok: false, error: 'track_failed', message: '單號或手機號碼不正確' } };
+    }
+    delete trackFails[id];
+    if (!db.options['查詢頁對外開放'] && !c['是否測試單']) {
+      return { err: { ok: false, error: 'not_open', message: '查詢功能尚未開放，進度請直接與門市聯絡' } };
+    }
+    return { c };
+  }
+
+  function trackView(c) {
+    const archived = Boolean(c['_archived']);
+    const state = archived ? '結案' : c['目前狀態'];
+    const status = TRACK_STATUS[state] || '處理中';
+    let pos = 0;
+    TRACK_STEPS.forEach((a, i) => { if (a.includes(status)) pos = i; });
+    const info = STORE_INFO[c['店別']] || { name: c['店別'], phone: '', line: '' };
+    const round = Number(c['目前第幾輪'] || 1);
+    const answered = (c.responses || []).find((r) => Number(r['第幾輪']) === round);
+    const opts = Array.isArray(c['本輪選項']) ? c['本輪選項'] : [];
+    let actions = [];
+    if (!archived && (state === '待聯絡客人' || state === '聯絡中') && !answered) {
+      actions = opts.length ? ['挑選項'] : (c['最新給客人的訊息'] ? ['已知悉'] : []);
+    }
+    const messages = (c.history || [])
+      .filter((h) => String(h['給客人的訊息'] || '').trim())
+      .map((h) => ({ '第幾輪': h['第幾輪'], '時間': h['時間'], '內容': h['給客人的訊息'] }));
+    if (!messages.length && c['最新給客人的訊息']) {
+      messages.push({ '第幾輪': round, '時間': c['進入目前狀態時間'] || c['建檔時間'], '內容': c['最新給客人的訊息'] });
+    }
+    messages.sort((a, b) => Date.parse(b['時間'] || 0) - Date.parse(a['時間'] || 0));
+    const name = String(c['客人姓名'] || '').trim();
+    return {
+      '單號': c['單號'], '單據類型': 'Q', '是否測試單': Boolean(c['是否測試單']),
+      '店家名稱': db.options['店家名稱'] || '真田騎士用品', '門市': info.name + '店',
+      '門市電話': info.phone, '門市LINE': info.line,
+      '客人': name ? name.charAt(0) + '○' : '（未填）', '詢問商品': c['詢問商品'] || '',
+      '建檔日期': String(c['建檔時間'] || '').slice(0, 10),
+      '對外狀態': status, '進度': TRACK_STEPS.map((a) => a[0]), '進度位置': pos, '已結案': state === '結案',
+      '訊息': messages, '可執行': actions, '選項': actions.includes('挑選項') ? clone(opts) : [],
+      '已回應': answered ? { '類型': answered['類型'], '選項': answered['選擇的選項'] || '', '意見': answered['意見'] || '' } : null
+    };
+  }
+
   function requireSession(payload) {
     const token = payload.session;
     if (!token || !db.sessions[token]) {
@@ -1611,6 +1682,34 @@
         }
 
         return { ok: false, error: 'invalid', message: '未知的動作：' + actName };
+      }
+
+      case 'track': {
+        const f = trackFind(payload);
+        if (f.err) return f.err;
+        return { ok: true, view: trackView(f.c) };
+      }
+
+      case 'track_act': {
+        const f = trackFind(payload);
+        if (f.err) return f.err;
+        const c = f.c;
+        const act = String(payload['動作'] || '');
+        const view = trackView(c);
+        if (!view['可執行'].includes(act)) return { ok: false, error: 'invalid', message: '這張單目前不能執行這個動作' };
+        const now = new Date().toISOString();
+        const round = Number(c['目前第幾輪'] || 1);
+        c.responses = c.responses || [];
+        if (act === '已知悉') {
+          c['目前狀態'] = '結案'; c['結案類型'] = '客人已知悉'; c['結案時間'] = now;
+          c.responses.push({ '第幾輪': round, '類型': '已知悉', '選擇的選項': '', '意見': '', '時間': now });
+        } else {
+          const pick = String(payload['選項'] || '').trim();
+          if (!(c['本輪選項'] || []).includes(pick)) return { ok: false, error: 'invalid', message: '選項不在店家提供的清單內' };
+          c['目前狀態'] = '客人已回應';
+          c.responses.push({ '第幾輪': round, '類型': '挑選項', '選擇的選項': pick, '意見': String(payload['意見'] || ''), '時間': now });
+        }
+        return { ok: true, view: trackView(c) };
       }
 
       default:
