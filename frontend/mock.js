@@ -664,7 +664,7 @@
           role: '店長',
           store: 'S',
           storeName: '中友',
-          perms: ['修改基本資料', '管理常用提問', '轉客訂單', '看三店案件', '看廠商細節', '問廠商', '退回補件', '答覆',
+          perms: ['門市操作', '修改基本資料', '管理常用提問', '轉客訂單', '看三店案件', '看廠商細節', '問廠商', '退回補件', '答覆',
             '作廢', '管理常用回覆', '看老闆面板', '回報問題清單', '管理聯絡規則假日']
         }
       },
@@ -784,6 +784,7 @@
   }
 
   const MGR_STATES = ['待店長處理', '待詢問廠商', '等廠商回覆'];
+  const STORE_TODO_STATES = ['待補件', '待聯絡客人', '聯絡中', '客人已回應'];
 
   function isMgr(user) {
     return Boolean(user && (user.perms || []).includes('看三店案件'));
@@ -1028,6 +1029,7 @@
             todos: sortCases(open.filter((c) => MGR_STATES.includes(c['目前狀態']))).map(toSummary),
             hints: sortCases(open.filter((c) => c['目前狀態'] === '客人已回應')).map(toSummary),
             board: sortCases(open).map(toSummary),
+            storeTodos: sortCases(open.filter((c) => STORE_TODO_STATES.includes(c['目前狀態']))).map(toSummary),
             stores: clone(db.stores),
             templates: sortedTemplates,
             options: clone(db.options)
@@ -1281,10 +1283,12 @@
           }
 
           const seqStr = String(db.caseSeq++).padStart(2, '0');
-          const id = 'Q' + auth.user.store + formatYYMMDD(new Date()) + seqStr;
+          const caseStore = auth.user.store || String(data['店別'] || '');
+          if (!caseStore) return { ok: false, error: 'invalid', message: '建檔需要店別' };
+          const id = 'Q' + caseStore + formatYYMMDD(new Date()) + seqStr;
           const newCase = {
             '單號': id,
-            '店別': auth.user.store,
+            '店別': caseStore,
             '是否測試單': Boolean(data['是否測試單']),
             '客人姓名': name,
             '電話': phone,

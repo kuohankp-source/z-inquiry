@@ -1236,6 +1236,7 @@
     state.hints = Array.isArray(res.hints) ? res.hints : [];
     state.board = Array.isArray(res.board) ? res.board : null;
     state.stores = Array.isArray(res.stores) ? res.stores : [];
+    state.storeTodos = Array.isArray(res.storeTodos) ? res.storeTodos : null;
     state.homeLoaded = true;
 
     updateChrome();
@@ -1821,8 +1822,9 @@
     return (state.perms || []).includes('看三店案件');
   }
 
+  /** 有門市操作權限就能建檔；沒綁門市的裝置要在新增畫面選門市（2026-12-03） */
   function canCreateCase() {
-    return (state.perms || []).includes('門市操作') && Boolean(state.user && state.user.store);
+    return (state.perms || []).includes('門市操作');
   }
 
   function storeNameOf(code) {
@@ -1865,6 +1867,8 @@
     const todos = filterByStore(state.todos || []);
     const hints = filterByStore(state.hints || []);
     const board = state.board ? filterByStore(state.board) : null;
+    const storeTodos = state.storeTodos ? filterByStore(state.storeTodos) : null;
+    const overdueStore = storeTodos ? storeTodos.filter((t) => t['逾時']).length : 0;
     const overdueTodo = todos.filter((t) => t['逾時']).length;
     const overdueBoard = board ? board.filter((t) => t['逾時']).length : 0;
 
@@ -1880,6 +1884,9 @@
         ? `<p class="form-hint" style="margin:0 0 12px;">客人已在查詢頁挑了選項，門市會接著聯絡；這裡只是讓店長知道。</p>
            <div class="todo-grid">${hints.map(renderCaseSummaryCard).join('')}</div>`
         : `<div class="card empty-state"><p style="margin:0;">目前沒有客人回應</p></div>`;
+    } else if (tab === 'store' && storeTodos) {
+      body = renderGroupedCases(storeTodos, TODO_GROUP_ORDER) || `
+        <div class="card empty-state"><p style="margin:0;">目前沒有門市待辦</p></div>`;
     } else if (tab === 'board' && board) {
       const overdueFirst = board.slice().sort((a, b) => (a['逾時'] === b['逾時'] ? 0 : a['逾時'] ? -1 : 1));
       body = board.length
@@ -1908,6 +1915,9 @@
         <button type="button" class="mgr-tab ${tab === 'hints' ? 'is-active' : ''}" data-mgr-tab="hints" role="tab">
           客人已回應 <span class="mgr-count">${hints.length}</span>
         </button>
+        ${storeTodos ? `<button type="button" class="mgr-tab ${tab === 'store' ? 'is-active' : ''}" data-mgr-tab="store" role="tab">
+          門市待辦 <span class="mgr-count">${storeTodos.length}</span>${overdueStore ? `<span class="badge badge-overdue">逾時 ${overdueStore}</span>` : ''}
+        </button>` : ''}
         ${board ? `<button type="button" class="mgr-tab ${tab === 'board' ? 'is-active' : ''}" data-mgr-tab="board" role="tab">
           全部運作中 <span class="mgr-count">${board.length}</span>${overdueBoard ? `<span class="badge badge-overdue">逾時 ${overdueBoard}</span>` : ''}
         </button>` : ''}
@@ -2530,6 +2540,15 @@
         </div>
 
         <form id="new-case-form" class="card" novalidate>
+          ${!(state.user && state.user.store) ? `
+          <div class="form-group store-pick">
+            <label class="form-label" for="nc-store">門市<span class="req">*</span></label>
+            <select id="nc-store" class="form-control">
+              <option value="">— 這張單是哪一間店的？ —</option>
+              ${(state.stores || []).map((st) => `<option value="${escapeHtml(st.code)}">${escapeHtml(st.name)}</option>`).join('')}
+            </select>
+            <p class="form-hint">這台裝置沒有綁定門市，請選擇要建在哪一間店。</p>
+          </div>` : ''}
           <div class="form-grid-2">
             <div class="form-group">
               <label class="form-label" for="nc-name">客人姓名<span class="req">*</span></label>
@@ -2780,6 +2799,14 @@
       const isTest = document.getElementById('nc-test').checked;
       const wantSaveTpl = elSaveTpl.checked;
       const tplTitle = elTplTitle.value.trim();
+      const storeSel = document.getElementById('nc-store');
+      const pickedStore = storeSel ? storeSel.value : '';
+      if (storeSel && !pickedStore) {
+        elErr.textContent = '請先選擇門市';
+        elErr.classList.remove('hidden');
+        storeSel.focus();
+        return;
+      }
 
       if (!name) {
         elErr.textContent = '請填寫客人姓名';
@@ -2848,7 +2875,8 @@
               '詢問商品': product,
               '詢問內容': content,
               '照片': fileIds,
-              '是否測試單': isTest
+              '是否測試單': isTest,
+              ...(pickedStore ? { '店別': pickedStore } : {})
             }
           });
           if (!actRes.ok) {
@@ -2882,7 +2910,7 @@
             summary: actRes.case,
             tplNotice,
             // 確認訊息用（規格 4.0b）
-            shareCase: { '單號': actRes.id, '店別': (state.user && state.user.store) || '', '客人姓名': name,
+            shareCase: { '單號': actRes.id, '店別': (state.user && state.user.store) || pickedStore, '客人姓名': name,
               '詢問商品': product, '詢問內容': content, 'Line': line }
           };
           if (viewDraft) { await viewDraft.done(); viewDraft = null; }

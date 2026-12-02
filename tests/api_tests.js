@@ -343,6 +343,32 @@ module.exports = function (Z) {
     eq(ds.history.pop().動作, '修改照片');
   });
 
+  // ───── 店長、老闆到店值班（2026-12-03） ─────
+  test('API 沒綁門市的裝置建檔：要選門市；店長在門市平板建檔用該店', () => {
+    const { env, boss } = setup();   // boss＝店長 S 在沒綁門市的 tok-B
+    const f = call(env, { action: 'upload', session: boss, mimeType: 'image/jpeg', data: 'MMMM' }).fileId;
+    const base = { 客人姓名: '陳', 電話: '0911', 詢問內容: '問尺寸', 照片: [f] };
+    fails(env, { action: 'act', session: boss, 動作: '建檔', 資料: base }, 'invalid');
+    const r = call(env, { action: 'act', session: boss, 動作: '建檔', 資料: Object.assign({ 店別: 'D' }, base) });
+    eq(r.id.slice(0, 2), 'QD');
+    fails(env, { action: 'act', session: boss, 動作: '建檔', 資料: Object.assign({ 店別: 'X' }, base) }, 'invalid');
+    const mgrS = loginAs(env, 'tok-S', 'S', '9999').session;
+    const g = call(env, { action: 'upload', session: mgrS, mimeType: 'image/jpeg', data: 'NNNN' }).fileId;
+    const r2 = call(env, { action: 'act', session: mgrS, 動作: '建檔', 資料: Object.assign({ 店別: 'M' }, base, { 照片: [g] }) });
+    eq(r2.id.slice(0, 2), 'QS', '有綁門市的裝置一律用該店');
+  });
+  test('API 店長首頁多「門市待辦」：三店都列', () => {
+    const { env, s, boss } = setup();
+    const sD = loginAs(env, 'tok-D', 'A01', '1234').session;
+    const a = create(env, s).id, b = create(env, sD).id;
+    call(env, { action: 'act', session: boss, id: a, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: 'x' } });
+    call(env, { action: 'act', session: boss, id: b, 動作: '退回補件', 資料: { 內部說明: '補拍' } });
+    const h = call(env, { action: 'home', session: boss });
+    eq(JSON.stringify(h.storeTodos.map(t => t.單號).sort()), JSON.stringify([a, b].sort()));
+    // 店長也能記錄聯絡（門市操作）
+    call(env, { action: 'act', session: boss, id: a, 動作: '記錄聯絡', 資料: { 管道: 'Line', 結果: '已傳送' } });
+  });
+
   test('API 待辦排序：逾時優先', () => {
     const { env, s, boss } = setup();
     const a = create(env, s).id, b = create(env, s).id;

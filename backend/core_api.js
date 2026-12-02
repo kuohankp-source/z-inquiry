@@ -175,6 +175,14 @@ function Z_managerHome(ctx) {
     options: Z_frontOptions(ctx.settings)
   };
   if (ctx.perms.indexOf('看老闆面板') >= 0) out.board = Z_sortTodos(open.map(sum));
+  // 到店值班用：三店的門市待辦（有門市操作權限才給）
+  if (ctx.perms.indexOf('門市操作') >= 0) {
+    var storeTodos = [];
+    out.stores.forEach(function (s) {
+      Z_storeTodos(open, s.code, ctx.now).forEach(function (c) { storeTodos.push(sum(c)); });
+    });
+    out.storeTodos = Z_sortTodos(storeTodos);
+  }
   return out;
 }
 
