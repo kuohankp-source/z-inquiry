@@ -45,9 +45,58 @@ function memoryStore(Z, overrides) {
     updateCase: o => { const i = cases.findIndex(x => x['單號'] === o['單號']); cases[i] = Object.assign({}, o); },
     append: (name, o) => tables[name].push(Object.assign({}, o)),
     contactRecords: (id, round) => tables['聯絡客人紀錄'].filter(r => r['單號'] === id && Number(r['第幾輪']) === Number(round)),
-    openCases: () => cases.filter(c => c['目前狀態'] !== '結案')
+    openCases: () => cases.filter(c => c['目前狀態'] !== '結案'),
+    allCases: () => cases.slice(),
+    updateRow: (name, keyCol, keyVal, patch) => {
+      const row = tables[name].find(r => String(r[keyCol]) === String(keyVal));
+      if (!row) throw new Error('找不到 ' + keyCol + '＝' + keyVal);
+      Object.assign(row, patch);
+    }
   };
   return store;
+}
+
+/** 模擬 API 環境：假的店面知識系統、session、檔案、Discord */
+function memoryEnv(Z, opts) {
+  opts = opts || {};
+  const store = opts.store || memoryStore(Z, opts);
+  const sessions = {}, fails = {}, files = {}, sent = [];
+  let seq = 0;
+  const env = {
+    store,
+    now: opts.now,
+    knowledge: {
+      users: () => [
+        { code: 'A01', name: '小明', password: 1234, role: 'staff', active: true },
+        { code: 'A02', name: '停用的人', password: '1111', role: 'staff', active: false },
+        { code: 'S', name: '店長', password: '9999', role: 'admin', active: 'TRUE' },
+        { code: 'B', name: '老闆', password: '8888', role: 'admin', active: 'TRUE' }
+      ],
+      devices: () => [
+        { store: 'S', label: '中友店平板', token: 'tok-S', active: true },
+        { store: 'D', label: '北屯店平板', token: 'tok-D', active: true },
+        { store: '', label: 'B 手機', token: 'tok-B', active: true },
+        { store: 'M', label: '停用平板', token: 'tok-off', active: false }
+      ]
+    },
+    sessions: {
+      create: (user) => { const t = 'sess' + (++seq); sessions[t] = user; return t; },
+      get: (t) => sessions[t] || null,
+      drop: (t) => { delete sessions[t]; }
+    },
+    guard: {
+      blocked: (k, limit) => (fails[k] || 0) >= limit,
+      fail: (k) => { fails[k] = (fails[k] || 0) + 1; },
+      reset: (k) => { delete fails[k]; }
+    },
+    files: {
+      save: (mime, data) => { const id = 'file' + (++seq); files[id] = { mimeType: mime, data }; return id; },
+      read: (id) => files[id]
+    },
+    notify: (hook, text) => sent.push({ hook, text }),
+    _sent: sent
+  };
+  return env;
 }
 
 /** 台灣時間 → Date，例：tw('2026-12-07 10:00') */
@@ -65,4 +114,4 @@ function test(name, fn) {
   catch (e) { results.fail++; results.failures.push(name + '\n    ' + (e && e.message)); }
 }
 
-module.exports = { loadBackend, memoryStore, tw, test, results };
+module.exports = { loadBackend, memoryStore, memoryEnv, tw, test, results };

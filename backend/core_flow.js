@@ -17,7 +17,7 @@ var Z_CLOSED = '結案';
 var Z_CONTACT_STATES = ['待聯絡客人', '聯絡中'];
 var Z_EDITABLE_FIELDS = ['客人姓名', '電話', 'Line', '詢問商品', '詢問內容'];
 var Z_REQUIRED_FIELDS = ['客人姓名', '電話', '詢問內容'];
-var Z_PHOTO_ACTIONS = ['建檔', '補件完成', '轉回店長'];
+var Z_PHOTO_ACTIONS = ['建檔', '補件完成', '轉回店長', '答覆', '退回補件'];
 
 function Z_splitList(s) {
   return String(s === undefined || s === null ? '' : s).split(/[,，、]/)
@@ -53,8 +53,15 @@ function Z_findTransition(flowRows, docType, action) {
   throw new Error('流程表沒有這個動作：' + docType + '／' + action);
 }
 
-/** 條件檢查。條件是固定的幾種關鍵字，流程表可組合使用。 */
-function Z_checkCondition(cond, c, settings) {
+/** 條件不符時給人看的說明（沒列的用通用說明） */
+var Z_CONDITION_MSG = {
+  '可重開': '已作廢或已轉客訂單的單不能重開',
+  '已聯絡到客人': '要先記錄「已聯絡到」客人，才能轉客訂單',
+  '已轉客訂單': '這張單沒有轉客訂單，不能填客訂單號'
+};
+
+/** 條件檢查。條件是固定的幾種關鍵字，流程表可組合使用。store 只有「已聯絡到客人」會用到。 */
+function Z_checkCondition(cond, c, settings, store) {
   var opts = Z_parseJson(c['本輪選項'], []);
   var optionOn = Z_truthy(settings['選項挑選功能']);
   switch (cond) {
@@ -64,6 +71,15 @@ function Z_checkCondition(cond, c, settings) {
     case '選項功能開啟': return optionOn;
     case '查詢頁對外開放或測試單': return Z_truthy(settings['查詢頁對外開放']) || c['是否測試單'] === '是';
     case '未作廢': return c['結案類型'] !== '作廢';
+    // 作廢、轉客訂單的單不能重開（轉客訂後的追問歸客訂單）
+    case '可重開': return c['結案類型'] !== '作廢' && c['結案類型'] !== '轉客訂單';
+    case '已轉客訂單': return c['結案類型'] === '轉客訂單';
+    // 客人已回應（查詢頁挑了選項），或本輪聯絡紀錄有「已聯絡到」
+    case '已聯絡到客人':
+      if (String(c['目前狀態']) === '客人已回應') return true;
+      if (!store) return false;
+      return store.contactRecords(c['單號'], Number(c['目前第幾輪'] || 1))
+        .some(function (r) { return String(r['結果']) === '已聯絡到'; });
     default: throw new Error('流程表的條件看不懂：' + cond);
   }
 }
@@ -121,7 +137,7 @@ function Z_doAction(store, req) {
     }
     // 條件
     Z_splitList(t['條件']).forEach(function (cond) {
-      if (!Z_checkCondition(cond, c, settings)) throw new Error('「' + action + '」條件不符：' + cond);
+      if (!Z_checkCondition(cond, c, settings, store)) throw new Error(Z_CONDITION_MSG[cond] || ('「' + action + '」條件不符：' + cond));
     });
     // 必填
     Z_splitList(t['必填欄位']).forEach(function (k) {
@@ -210,6 +226,13 @@ function Z_doAction(store, req) {
         }]);
         break;
 
+      case '填客訂單號':
+        var orderId = String(data.客訂單號).trim().toUpperCase().replace(/\s+/g, '');
+        if (!/^[A-Z0-9-]{3,30}$/.test(orderId)) throw new Error('客訂單號格式不對，只能有英文字母、數字');
+        log.內部說明 = '客訂單號：' + (c.關聯單號 ? c.關聯單號 + ' → ' : '') + orderId;
+        c.關聯單號 = orderId;
+        break;
+
       case '修改基本資料':
         var changes = [];
         Z_EDITABLE_FIELDS.forEach(function (f) {
@@ -234,7 +257,7 @@ function Z_doAction(store, req) {
     }
 
     // 結案
-    if (after === Z_CLOSED) {
+    if (after === Z_CLOSED && before !== Z_CLOSED) {
       var closeType = String(t['結案類型'] || '').trim();
       if (closeType === '' || closeType === '依資料') {
         closeType = String(data.結案類型 || '').trim();

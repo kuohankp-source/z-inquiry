@@ -14,13 +14,33 @@ function onOpen() {
 }
 
 /**
+ * 已停用的工作表：只有在裡面沒有新增資料時才自動刪除，否則停下來請老闆處理。
+ * 人員 → 改讀店面知識系統 users（例外寫在「角色調整」）；裝置 → 改讀店面知識系統 devices。
+ */
+var Z_RETIRED_SHEETS = { '人員': 3, '裝置': 1 };
+
+/** 這些表的初始資料若有新項目（依第一欄），補到最下面，不動既有的列 */
+var Z_SEED_TOP_UP = ['系統設定', '權限', '流程'];
+
+/**
  * 建立所有工作表與欄名；空的表填入初始資料。
- * 可重複執行：已有資料不會被覆蓋；之後規格新增欄位，會補在最右邊。
+ * 可重複執行：已有資料不會被覆蓋；之後規格新增欄位，會補在最右邊；新增的設定項目補在最下面。
  */
 function setupZ() {
   var ss = Z_ss();
   ss.setSpreadsheetTimeZone('Asia/Taipei');
-  var made = [], added = [];
+  var made = [], added = [], removed = [], topped = [];
+
+  Object.keys(Z_RETIRED_SHEETS).forEach(function (name) {
+    var sh = ss.getSheetByName(name);
+    if (!sh) return;
+    if (sh.getLastRow() > Z_RETIRED_SHEETS[name]) {
+      throw new Error('工作表「' + name + '」已停用，但裡面有新資料，請確認後手動刪除這個分頁再執行一次');
+    }
+    ss.deleteSheet(sh);
+    removed.push(name);
+  });
+
   Object.keys(Z_SCHEMA).forEach(function (name) {
     var head = Z_SCHEMA[name];
     var sh = ss.getSheetByName(name);
@@ -38,20 +58,62 @@ function setupZ() {
     Z_applyTextFormats(sh, name, 2);
 
     var seed = Z_SEED[name];
-    if (seed && sh.getLastRow() < 2) {
-      sh.getRange(2, 1, seed.length, seed[0].length).setNumberFormat('@')
-        .setValues(seed.map(function (r) { return r.map(String); }));
+    if (!seed) return;
+    var rows = seed;
+    if (sh.getLastRow() >= 2 && Z_SEED_TOP_UP.indexOf(name) >= 0) {
+      var keyCols = name === '流程' ? 2 : 1;
+      var have = {};
+      sh.getRange(2, 1, sh.getLastRow() - 1, keyCols).getValues().forEach(function (r) { have[r.join('|')] = true; });
+      rows = seed.filter(function (r) { return !have[r.slice(0, keyCols).map(String).join('|')]; });
+      rows.forEach(function (r) { topped.push(name + '.' + r[keyCols - 1]); });
+    } else if (sh.getLastRow() >= 2) {
+      rows = [];
+    }
+    if (rows.length) {
+      sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setNumberFormat('@')
+        .setValues(rows.map(function (r) { return r.map(String); }));
     }
   });
+
   ['工作表1', 'Sheet1'].forEach(function (n) {
     var sh = ss.getSheetByName(n);
     if (sh && sh.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(sh);
   });
+
+  // v1.2 調整：轉回店長的條件「未作廢」→「可重開」（轉客訂單的單也不能重開）
   Z_clearCache();
-  var msg = '完成。新建工作表：' + (made.join('、') || '（無）') +
-    (made.length ? '' : '；補上欄位：' + (added.join('、') || '（無）'));
+  var fixStore = Z_sheetStore();
+  fixStore.table('流程').forEach(function (r) {
+    if (String(r['單據類型']).trim() === 'Q' && String(r['動作']).trim() === '轉回店長' && String(r['條件']).trim() === '未作廢') {
+      Z_migrateFlowCondition('轉回店長', '可重開');
+      topped.push('流程.轉回店長 條件改為可重開');
+    }
+  });
+
+  // 照片資料夾（老闆的雲端硬碟，私人）
+  Z_clearCache();
+  var folderNote = Z_ensurePhotoFolder();
+  Z_clearCache();
+
+  var msg = '完成。\n新建工作表：' + (made.join('、') || '（無）') +
+    '\n移除停用工作表：' + (removed.join('、') || '（無）') +
+    '\n補上新設定：' + (topped.join('、') || '（無）') +
+    '\n照片資料夾：' + folderNote;
   Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert('初始化完成', msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) { /* 編輯器執行時沒有畫面 */ }
   return msg;
+}
+
+/** 沒有照片資料夾就建一個，把 ID 寫回系統設定 */
+function Z_ensurePhotoFolder() {
+  var store = Z_sheetStore();
+  var id = String(store.settings()['照片資料夾ID'] || '').trim();
+  if (id) {
+    try { return DriveApp.getFolderById(id).getName() + '（已存在）'; } catch (e) { /* 找不到就重建 */ }
+  }
+  var folder = DriveApp.createFolder('Z專案 詢問單照片（請勿分享）');
+  store.updateRow('系統設定', '設定名稱', '照片資料夾ID', { 值: folder.getId() });
+  return folder.getName() + '（新建立）';
 }
 
 /** 每小時觸發一次：到點且還沒發過的才發；每則訊息成功才記錄，失敗下個小時（容許延遲內）重試 */
@@ -129,4 +191,19 @@ function Z_installTriggers() {
   });
   ScriptApp.newTrigger('Z_hourlyTick').timeBased().everyHours(1).create();
   return '已安裝每小時排程（Google 會在每小時的固定某分鐘執行）';
+}
+
+/** 改流程表某個動作（單據類型 Q）的條件欄 */
+function Z_migrateFlowCondition(action, cond) {
+  var sh = Z_ss().getSheetByName('流程');
+  var head = Z_SCHEMA['流程'];
+  var colAction = head.indexOf('動作') + 1, colCond = head.indexOf('條件') + 1, colType = head.indexOf('單據類型') + 1;
+  var n = sh.getLastRow() - 1;
+  if (n < 1) return;
+  var vals = sh.getRange(2, 1, n, head.length).getValues();
+  vals.forEach(function (r, i) {
+    if (String(r[colType - 1]).trim() === 'Q' && String(r[colAction - 1]).trim() === action) {
+      sh.getRange(i + 2, colCond).setValue(cond);
+    }
+  });
 }

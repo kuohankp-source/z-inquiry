@@ -13,3 +13,6 @@ desktop.ini
 # 暫存
 *.tmp
 *.log
+
+# Antigravity 平行工作區
+.worktrees/

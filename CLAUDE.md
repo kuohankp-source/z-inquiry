@@ -52,6 +52,8 @@
 - GitHub：https://github.com/kuohankp-source/z-inquiry（公開，main 受保護需 PR）
 - clasp 在 PowerShell 要打 `clasp.cmd`（系統擋 .ps1）；`.clasp.json` 指向 `backend/`，時區 Asia/Taipei
 - gh 在 `C:\Program Files\GitHub CLI\gh.exe`
+- 後端網址（部署 ID 固定，更新用 `clasp.cmd update-deployment AKfycbxHCmWRi-wgxq-3skANBPSEPAHHSNVCGuSRWmnA1O099i2lCgl5pTD7qNiaT0Mm09c`）：https://script.google.com/macros/s/AKfycbxHCmWRi-wgxq-3skANBPSEPAHHSNVCGuSRWmnA1O099i2lCgl5pTD7qNiaT0Mm09c/exec
+- Antigravity 平行工作：`git worktree add .worktrees/T### -b agy/T###`，在該資料夾執行 agy
 - 老闆已回覆 `回報/階段0_待老闆決定.md`，已併入規格書 v1.1
 
 ## 目前階段：1 核心（支線 claude/stage1）
@@ -64,3 +66,12 @@
 - 留給階段 2：登入（讀店面知識系統 users/devices，只讀）、schema「人員」→「角色調整」、移除 Z 的「裝置」表
 - 留給階段 3：封存與每週觸發器
 - 店面知識系統試算表 ID：1n-mmjrAKAPaqDUJbyx-R-F1glmZSWTUciqeU0jmkL0A（只讀；password 欄不要讀進對話）
+
+## 目前階段：3 後台（支線 claude/stage3，從 claude/stage2 分出）
+- [x] 規格 v1.2：照片編輯（4.0）、轉客訂單（3.6）；後端已部署 @3
+- [x] 門市前台：照片編輯（畫線、框選、轉向、上一步）、轉客訂單、填客訂單號
+- [ ] 老闆在試算表執行「Z專案 → 初始化／補齊工作表」（補流程、權限新列，轉回店長條件改「可重開」）
+- [x] 店長／老闆畫面：三店待處理、客人已回應提示、全部運作中（逾時在前）、店別篩選、廠商紀錄、答覆／問廠商／退回補件／作廢、常用回覆（點選可改、存為常用）；模擬帳號 S / 9999
+- [ ] 回報問題清單、常用回覆管理與設定畫面、以客人視角預覽、封存與每週觸發器
+- 客訂單試算表：試用期不讀不寫；架構重編完成後再做直接寫入與兩邊互連
+
