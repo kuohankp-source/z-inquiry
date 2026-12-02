@@ -1437,9 +1437,146 @@
     });
   }
 
+  /** 修改前的版本（只有店長、老闆拿得到 修改紀錄） */
+  function renderVersions(versions) {
+    if (!Array.isArray(versions) || !versions.length) return '';
+    const fieldHtml = (k, v) => {
+      if (k === '照片') return Array.isArray(v) && v.length ? renderPhotoSlots(v, '舊照片') : '<div>照片：（無）</div>';
+      if (Array.isArray(v)) return `<div><strong>${escapeHtml(k)}：</strong>${v.length ? escapeHtml(v.join('、')) : '（無）'}</div>`;
+      return `<div><strong>${escapeHtml(k === '內部說明' ? '說明' : k)}：</strong><span style="white-space:pre-wrap;">${escapeHtml(v || '（空白）')}</span></div>`;
+    };
+    return `
+      <details class="versions">
+        <summary>看修改前的內容（${versions.length} 次）</summary>
+        ${versions.slice().reverse().map((ver) => `
+          <div class="version-item">
+            <div class="version-head">${escapeHtml(formatTWTime(ver['時間']))} 由 ${escapeHtml(ver['人員代碼'] || '—')} 修改，修改前是：</div>
+            ${Object.keys(ver['舊'] || {}).map((k) => fieldHtml(k, ver['舊'][k])).join('')}
+          </div>`).join('')}
+      </details>`;
+  }
+
+  const VENDOR_TYPE_ACTION = { '待問': '待問廠商', '已問': '已問廠商', '回覆': '記錄廠商回覆' };
+  const HISTORY_EDIT_LABEL = { '答覆': '答覆', '退回補件': '退回補件', '補件完成': '補件說明', '轉回店長': '追問內容' };
+
+  function bindEditButtons(container, data) {
+    const c = data.case;
+    const history = Array.isArray(data.history) ? data.history : [];
+    const vendor = Array.isArray(data.vendor) ? data.vendor : [];
+    container.querySelectorAll('[data-edit-hist]').forEach((b) => b.addEventListener('click', () => {
+      const n = Number(b.getAttribute('data-edit-hist'));
+      const h = history[n];
+      if (!h) return;
+      openManagerActionModal(c, h['動作'], {
+        '目標': '處理紀錄', '序號': n, label: HISTORY_EDIT_LABEL[h['動作']] || h['動作'],
+        prefill: { '內部說明': h['內部說明'], '給客人的訊息': h['給客人的訊息'], '選項': h['提供給客人的選項'] || [] }
+      });
+    }));
+    container.querySelectorAll('[data-edit-vendor]').forEach((b) => b.addEventListener('click', () => {
+      const n = Number(b.getAttribute('data-edit-vendor'));
+      const v = vendor[n];
+      if (!v) return;
+      openManagerActionModal(c, VENDOR_TYPE_ACTION[v['類型']] || '記錄廠商回覆', {
+        '目標': '廠商紀錄', '序號': n, label: '廠商紀錄（' + v['類型'] + '）',
+        prefill: { '廠商': v['廠商'], '內容': v['內容'] }, photos: v['照片'] || []
+      });
+    }));
+    const mp = container.querySelector('#btn-manage-photos');
+    if (mp) mp.addEventListener('click', () => openPhotoManageModal(c));
+  }
+
+  /** 門市補加、移除案件照片（規格 3.2.1）：移除只是不顯示，至少留 1 張 */
+  function openPhotoManageModal(c) {
+    const current = Array.isArray(c['照片']) ? c['照片'].slice() : [];
+    const removing = new Set();
+    const picked = [];
+    const maxAdd = Number(state.options['照片上限']) || 3;
+    openModal(`
+      <div class="modal-header">
+        <h3 class="modal-title">補加／移除照片（${escapeHtml(c['單號'])}）</h3>
+        <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
+      </div>
+      <div class="form-group">
+        <label class="form-label">目前的照片（勾選要移除的；至少留 1 張）</label>
+        <div class="photo-grid pick-grid">
+          ${current.map((fid, i) => `
+            <div class="photo-thumb-card pick-card" data-rm-card="${escapeHtml(fid)}">
+              <div class="pick-img" data-rm-img="${escapeHtml(fid)}"><span>載入中…</span></div>
+              <div class="photo-thumb-footer">
+                <label class="pick-check"><input type="checkbox" data-rm="${escapeHtml(fid)}" /> 移除照片 ${i + 1}</label>
+              </div>
+            </div>`).join('')}
+        </div>
+        <p class="form-hint">移除的照片不會刪掉，店長、老闆還看得到。</p>
+      </div>
+      <div class="form-group">
+        <label class="form-label">補加照片（最多 ${maxAdd} 張，可畫線、框選）</label>
+        <div class="photo-actions">
+          <button type="button" id="mf-camera-btn" class="btn btn-soft btn-sm">拍照</button>
+          <button type="button" id="mf-gallery-btn" class="btn btn-outline btn-sm">從相簿選擇</button>
+        </div>
+        <input id="mf-camera-input" type="file" accept="image/*" capture="environment" class="hidden" />
+        <input id="mf-gallery-input" type="file" accept="image/*" multiple class="hidden" />
+        <div id="mf-photo-grid" class="photo-grid"></div>
+      </div>
+      <div id="mf-error" class="form-error hidden"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-modal>取消</button>
+        <button type="button" id="mf-submit" class="btn btn-primary">儲存</button>
+      </div>
+    `, (box) => {
+      const errEl = box.querySelector('#mf-error');
+      const submitBtn = box.querySelector('#mf-submit');
+      bindPhotoPicker(box, picked, errEl, () => maxAdd - picked.length);
+      current.forEach(async (fid) => {
+        const slot = box.querySelector(`[data-rm-img="${fid}"]`);
+        try {
+          const url = await loadPhotoDataUrl(fid);
+          slot.innerHTML = `<img src="${url}" alt="照片" />`;
+          slot.querySelector('img').addEventListener('click', () => openLightbox(url));
+        } catch (e) {
+          slot.innerHTML = '<span>載入失敗</span>';
+        }
+      });
+      box.querySelectorAll('[data-rm]').forEach((cb) => cb.addEventListener('change', () => {
+        const fid = cb.getAttribute('data-rm');
+        if (cb.checked) removing.add(fid); else removing.delete(fid);
+        box.querySelector(`[data-rm-card="${fid}"]`).classList.toggle('is-removing', cb.checked);
+      }));
+      submitBtn.addEventListener('click', () => {
+        errEl.classList.add('hidden');
+        if (!removing.size && !picked.length) {
+          errEl.textContent = '沒有任何修改';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        if (current.length - removing.size + picked.length < 1) {
+          errEl.textContent = '至少要留 1 張照片';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        withButtonLock(submitBtn, async () => {
+          const ids = picked.length ? await uploadPicked(picked, submitBtn, errEl) : [];
+          if (!ids) return;
+          submitBtn.textContent = '儲存中…';
+          const res = await api({ action: 'edit', id: c['單號'], '目標': '照片', '序號': 0,
+            '資料': { '加': ids, '移除': Array.from(removing) } });
+          if (!res.ok) {
+            if (!res.handled) { errEl.textContent = res.message; errEl.classList.remove('hidden'); }
+            return;
+          }
+          closeModal();
+          showToast('照片已更新', 'success');
+          await navigateToCase(c['單號']);
+        }, '儲存中…');
+      });
+    });
+  }
+
   /** 廠商紀錄（只有店長／老闆拿得到） */
-  function renderVendorHtml(vendor) {
+  function renderVendorHtml(vendor, editable) {
     if (!Array.isArray(vendor)) return '';
+    const canEdit = (editable && editable.vendor) || [];
     const items = vendor.length
       ? vendor.map((v, vi) => `
           <div class="vendor-item">
@@ -1447,6 +1584,8 @@
               <span class="badge badge-status-default">第 ${escapeHtml(v['第幾輪'] || 1)} 輪・${escapeHtml(v['類型'])}</span>
               ${v['廠商'] ? `<strong>${escapeHtml(v['廠商'])}</strong>` : ''}
               <span class="vendor-time">${escapeHtml(v['人員代碼'] || '')}・${escapeHtml(formatTWTime(v['時間']))}</span>
+              ${v['已修改'] ? '<span class="badge badge-edited">已修改</span>' : ''}
+              ${canEdit.includes(vi) ? `<button type="button" class="btn btn-outline btn-sm edit-btn" data-edit-vendor="${vi}">修改</button>` : ''}
             </div>
             ${v['內容'] ? `<div class="vendor-body">${escapeHtml(v['內容'])}</div>` : ''}
             ${renderPhotoSlots(v['照片'] || [], '廠商照片')}
@@ -1457,6 +1596,7 @@
                 ${(v['照片'] || []).length
                   ? `<button type="button" class="btn btn-outline btn-sm" data-vendor-dl="${vi}">下載照片（${v['照片'].length}）</button>` : ''}
               </div>` : ''}
+            ${renderVersions(v['修改紀錄'])}
           </div>`).join('')
       : '<p style="color:var(--text-soft); margin:0;">還沒有廠商紀錄</p>';
     return `
@@ -1609,9 +1749,31 @@
     return ids;
   }
 
-  function openManagerActionModal(c, actionName) {
-    const form = MANAGER_ACTION_FORMS[actionName];
-    if (!form) return;
+  // 只在修改時用到的表單（門市的補件說明、追問內容）
+  const EDIT_ONLY_FORMS = {
+    '補件完成': { fields: [{ key: '內部說明', label: '補件說明', type: 'textarea', required: true }] },
+    '轉回店長': { fields: [{ key: '內部說明', label: '客人追問內容', type: 'textarea', required: true }] }
+  };
+
+  /**
+   * 店長動作視窗。edit 有值時是「修改」：{ 目標, 序號, prefill:{欄位:值}, photos:[已選照片], label }
+   */
+  function openManagerActionModal(c, actionName, edit) {
+    const base = MANAGER_ACTION_FORMS[actionName] || (edit && EDIT_ONLY_FORMS[actionName]);
+    if (!base) return;
+    const form = Object.assign({}, base);
+    if (edit) {
+      form.prefillFromAsk = false;
+      form.danger = false;
+      if (edit['目標'] === '廠商紀錄') {
+        form.vendorPick = true;
+        form.vendorLimit = true;
+        form.photos = false;
+      } else {
+        form.vendorPick = false;
+        form.photos = false;
+      }
+    }
     const picked = [];
     const isVendorForm = Boolean(form.vendorPick || form.vendorLimit);
     const maxPhotos = isVendorForm
@@ -1624,7 +1786,7 @@
     const vendorRecs = Array.isArray(detail.vendor) ? detail.vendor : [];
     const candidates = [];
     if (form.vendorPick) {
-      (c['照片'] || []).concat(...vendorRecs.map((v) => v['照片'] || [])).forEach((fid) => {
+      (c['照片'] || []).concat(...vendorRecs.map((v) => v['照片'] || []), (edit && edit.photos) || []).forEach((fid) => {
         if (fid && !candidates.includes(fid)) candidates.push(fid);
       });
     }
@@ -1632,13 +1794,16 @@
     const lastAsk = form.prefillFromAsk
       ? vendorRecs.filter((v) => v['類型'] === '待問' && Number(v['第幾輪']) === Number(c['目前第幾輪'] || 1)).pop()
       : null;
-    const selected = new Set(lastAsk ? (lastAsk['照片'] || []).filter((f) => candidates.includes(f)) : []);
+    const initial = edit ? edit.photos || [] : lastAsk ? lastAsk['照片'] || [] : [];
+    const selected = new Set(initial.filter((f) => candidates.includes(f)));
+    const title = edit ? '修改' + (edit.label || actionName) : actionName;
 
     openModal(`
       <div class="modal-header">
-        <h3 class="modal-title">${escapeHtml(actionName)}（${escapeHtml(c['單號'])}）</h3>
+        <h3 class="modal-title">${escapeHtml(title)}（${escapeHtml(c['單號'])}）</h3>
         <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
       </div>
+      ${edit ? '<p class="form-hint" style="margin-top:0;">修改後原本的內容會保留在紀錄裡（店長、老闆看得到）。</p>' : ''}
       ${form.fields.map(renderFormField).join('')}
       ${form.vendorPick && candidates.length ? `
         <div class="form-group">
@@ -1670,7 +1835,7 @@
       <div id="mf-error" class="form-error hidden"></div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" data-close-modal>取消</button>
-        <button type="button" id="mf-submit" class="btn ${form.danger ? 'btn-danger' : 'btn-primary'}">確認${escapeHtml(actionName)}</button>
+        <button type="button" id="mf-submit" class="btn ${form.danger ? 'btn-danger' : 'btn-primary'}">${edit ? '儲存修改' : '確認' + escapeHtml(actionName)}</button>
       </div>
     `, (box) => {
       const errEl = box.querySelector('#mf-error');
@@ -1678,6 +1843,14 @@
       const room = () => maxPhotos - picked.length - selected.size;
       const picker = hasPhotoInput ? bindPhotoPicker(box, picked, errEl, room) : null;
 
+      // 修改：帶入目前的內容
+      if (edit && edit.prefill) {
+        form.fields.forEach((f, idx) => {
+          const v = edit.prefill[f.key];
+          if (v === undefined || v === null) return;
+          box.querySelector(`#mf-${idx}`).value = Array.isArray(v) ? v.join('\n') : String(v);
+        });
+      }
       // 已問廠商：帶入待問的文字
       if (lastAsk) {
         form.fields.forEach((f, idx) => {
@@ -1799,11 +1972,15 @@
             const ids = await uploadPicked(picked, submitBtn, errEl);
             if (!ids) return;
             data['照片'] = chosen.concat(ids);
-          } else if (chosen.length) {
+          } else if (chosen.length || (edit && edit['目標'] === '廠商紀錄')) {
             data['照片'] = chosen;
           }
+          // 修改時，清空的欄位也要送（才改得掉）
+          if (edit) form.fields.forEach((f) => { if (data[f.key] === undefined) data[f.key] = f.type === 'lines' ? [] : ''; });
           submitBtn.textContent = '處理中…';
-          const res = await api({ action: 'act', id: c['單號'], '動作': actionName, '資料': data });
+          const res = edit
+            ? await api({ action: 'edit', id: c['單號'], '目標': edit['目標'], '序號': edit['序號'], '資料': data })
+            : await api({ action: 'act', id: c['單號'], '動作': actionName, '資料': data });
           if (!res.ok) {
             if (!res.handled) { errEl.textContent = res.message; errEl.classList.remove('hidden'); }
             return;
@@ -1815,7 +1992,7 @@
             else if (!r.ok) showToast('常用回覆沒存成功：' + (r.message || ''), 'error');
           }
           closeModal();
-          showToast(`已完成「${actionName}」${toSave.length ? `，並存了 ${toSave.length} 則常用回覆` : ''}`, 'success');
+          showToast(`${edit ? '已儲存修改' : `已完成「${actionName}」`}${toSave.length ? `，並存了 ${toSave.length} 則常用回覆` : ''}`, 'success');
           await navigateToCase(c['單號']);
         }, '處理中…');
       });
@@ -2400,6 +2577,7 @@
         : '';
 
     // 處理紀錄依輪次時間軸呈現
+    const editHist = (data.editable && data.editable.history) || [];
     let timelineHtml = '';
     if (history.length === 0) {
       timelineHtml = `<p style="color:var(--text-soft); margin:0;">尚無處理紀錄</p>`;
@@ -2433,6 +2611,11 @@
                   </span>
                   <span class="timeline-time">人員 ${escapeHtml(h['人員代碼'] || '—')}・${escapeHtml(formatTWTime(h['時間']))}</span>
                 </div>
+                ${h['已修改'] || editHist.includes(idx) ? `
+                  <div class="timeline-edit-row">
+                    ${h['已修改'] ? `<span class="badge badge-edited">${act === '答覆' ? '店長已修改' : '已修改'}</span>` : ''}
+                    ${editHist.includes(idx) ? `<button type="button" class="btn btn-outline btn-sm edit-btn" data-edit-hist="${idx}">修改</button>` : ''}
+                  </div>` : ''}
                 ${
                   h['內部說明']
                     ? `<div class="timeline-note"><strong>說明：</strong>${escapeHtml(h['內部說明'])}</div>`
@@ -2461,6 +2644,7 @@
                     : ''
                 }
                 ${renderPhotoSlots(attachPhotos, '附加照片')}
+                ${renderVersions(h['修改紀錄'])}
               </div>
             `;
           })
@@ -2658,9 +2842,23 @@
             Array.isArray(c['照片']) && c['照片'].length > 0
               ? `
             <div style="margin-top:16px;">
-              <div class="kv-label">建檔照片（點選才載入）</div>
+              <div class="kv-label-row">
+                <div class="kv-label">案件照片（點選才載入）</div>
+                ${data.editable && data.editable.photos
+                  ? '<button type="button" id="btn-manage-photos" class="btn btn-outline btn-sm">補加／移除照片</button>' : ''}
+              </div>
               ${renderPhotoSlots(c['照片'], '照片')}
             </div>
+          `
+              : ''
+          }
+          ${
+            Array.isArray(c['已移除照片']) && c['已移除照片'].length > 0
+              ? `
+            <details class="versions" style="margin-top:12px;">
+              <summary>門市移除的照片（${c['已移除照片'].length}，只有店長、老闆看得到）</summary>
+              ${renderPhotoSlots(c['已移除照片'], '移除的照片')}
+            </details>
           `
               : ''
           }
@@ -2670,7 +2868,7 @@
         ${latestMsgHtml}
         ${actionsHtml}
         ${responsesHtml}
-        ${renderVendorHtml(data.vendor)}
+        ${renderVendorHtml(data.vendor, data.editable)}
         ${contactsHtml}
 
         <div class="card">
@@ -2739,6 +2937,7 @@
     // 綁定照片點擊載入與燈箱放大
     bindCasePhotoEvents(elMain);
     bindVendorButtons(elMain, data);
+    bindEditButtons(elMain, data);
 
     // 綁定動作按鈕（僅限回應 actions 有的動作）
     elMain.querySelectorAll('[data-case-action]').forEach((btn) => {

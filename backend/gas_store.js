@@ -151,6 +151,19 @@ function Z_sheetStore() {
       return Z_readRows('案件');
     },
     /** 找 keyCol 等於 keyVal 的那一列，只改 patch 裡的欄位 */
+    /** 更新某張單在該表的第 n 筆（照試算表順序，第一欄是單號） */
+    updateNthFor: function (name, id, n, patch) {
+      var sh = Z_sheet(name), head = Z_SCHEMA[name];
+      var hits = sh.getRange(1, 1, sh.getMaxRows(), 1).createTextFinder(String(id)).matchEntireCell(true).findAll()
+        .filter(function (r) { return r.getRow() > 1; })
+        .sort(function (a, b) { return a.getRow() - b.getRow(); });
+      var hit = hits[Number(n)];
+      if (!hit) throw new Error('找不到 ' + name + ' 第 ' + (Number(n) + 1) + ' 筆');
+      Object.keys(patch).forEach(function (k) {
+        var col = head.indexOf(k) + 1;
+        if (col > 0) sh.getRange(hit.getRow(), col).setValue(patch[k]);
+      });
+    },
     updateRow: function (name, keyCol, keyVal, patch) {
       var sh = Z_sheet(name), head = Z_SCHEMA[name];
       var col = head.indexOf(keyCol) + 1;

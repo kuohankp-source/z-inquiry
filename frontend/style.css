@@ -1387,3 +1387,14 @@ body.pe-open { overflow: hidden; }
 .pick-check input { width: 20px; height: 20px; }
 .pick-edit { color: var(--primary); }
 .vendor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* ===== 修改已送出的內容（規格 3.2.1） ===== */
+.badge-edited { background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; }
+.timeline-edit-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.edit-btn { min-height: 34px; padding: 0 12px; }
+.versions { margin-top: 10px; padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--surface-subtle); }
+.versions summary { cursor: pointer; color: var(--text-muted); font-size: 14px; font-weight: 700; }
+.version-item { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 14px; color: var(--text-muted); }
+.version-head { font-weight: 700; color: var(--text); margin-bottom: 4px; }
+.kv-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pick-card.is-removing { border-color: var(--danger); opacity: .55; }

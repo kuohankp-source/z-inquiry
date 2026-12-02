@@ -267,13 +267,22 @@ var Z_API_HANDLERS = {
     detail.結案類型 = String(c.結案類型 || '');
     detail.結案時間 = Z_iso(c.結案時間);
     detail.關聯單號 = String(c.關聯單號 || '');
+    var backOffice = ctx.perms.indexOf('看三店案件') >= 0;
+    var removed = Z_parseJson(c.已移除照片, []);
+    if (backOffice) detail.已移除照片 = removed;
+    var histRows = Z_rowsFor(store, '處理紀錄', id);
+    var vendorRows = Z_rowsFor(store, '廠商紀錄', id);
     var out = {
       case: detail,
-      history: Z_rowsFor(store, '處理紀錄', id).map(function (r) {
-        return { 第幾輪: Number(r['第幾輪']), 動作: String(r['動作']), 前狀態: String(r['前狀態'] || ''),
+      history: histRows.map(function (r) {
+        var versions = Z_parseJson(r['修改紀錄'], []);
+        var h = { 第幾輪: Number(r['第幾輪']), 動作: String(r['動作']), 前狀態: String(r['前狀態'] || ''),
           後狀態: String(r['後狀態'] || ''), 內部說明: String(r['內部說明'] || ''),
           給客人的訊息: String(r['給客人的訊息'] || ''), 提供給客人的選項: Z_parseJson(r['提供給客人的選項'], []),
-          附加照片: Z_parseJson(r['附加照片連結'], []), 人員代碼: String(r['人員代碼'] || ''), 時間: Z_iso(r['時間']) };
+          附加照片: Z_parseJson(r['附加照片連結'], []).filter(function (f) { return backOffice || removed.indexOf(f) < 0; }),
+          人員代碼: String(r['人員代碼'] || ''), 時間: Z_iso(r['時間']), 已修改: versions.length };
+        if (backOffice && versions.length) h.修改紀錄 = versions;
+        return h;
       }),
       contacts: Z_rowsFor(store, '聯絡客人紀錄', id).map(function (r) {
         return { 第幾輪: Number(r['第幾輪']), 管道: String(r['管道']), 結果: String(r['結果']),
@@ -284,14 +293,16 @@ var Z_API_HANDLERS = {
           意見: String(r['意見'] || ''), 時間: Z_iso(r['時間']) };
       }),
       actions: Z_allowedActions(c, ctx),
+      editable: Z_editRules(c, histRows, vendorRows, store, ctx.perms),
       options: Z_frontOptions(ctx.settings)
     };
     if (detail.結案類型 === '轉客訂單') out.orderDraft = Z_orderDraft(c, out.responses, store.table('店別'));
     if (ctx.perms.indexOf('看廠商細節') >= 0) {
-      out.vendor = Z_rowsFor(store, '廠商紀錄', id).map(function (r) {
+      out.vendor = vendorRows.map(function (r) {
+        var versions = Z_parseJson(r['修改紀錄'], []);
         return { 第幾輪: Number(r['第幾輪']), 類型: String(r['類型']), 廠商: String(r['廠商'] || ''),
           內容: String(r['內容'] || ''), 人員代碼: String(r['人員代碼'] || ''), 時間: Z_iso(r['時間']),
-          照片: Z_parseJson(r['照片'], []) };
+          照片: Z_parseJson(r['照片'], []), 已修改: versions.length, 修改紀錄: versions };
       });
     }
     return out;
@@ -305,6 +316,22 @@ var Z_API_HANDLERS = {
     } catch (e) {
       if (e.code) throw e;
       throw Z_err(/沒有權限|只能處理本店/.test(e.message) ? 'forbidden' : /忙碌/.test(e.message) ? 'busy' : 'invalid', e.message);
+    }
+    return { id: r.單號, case: Z_caseSummary(r.案件, ctx.now) };
+  },
+
+  /** 修改已送出的內容（規格 3.2.1） */
+  edit: function (ctx) {
+    var req = ctx.req;
+    var c = ctx.env.store.getCase(String(req.id || ''));
+    Z_mustSee(ctx, c);
+    var r;
+    try {
+      r = Z_doEdit(ctx.env.store, { 單號: c.單號, 目標: req.目標, 序號: req.序號, 資料: req.資料 || {},
+        操作者: Z_actor(ctx), perms: ctx.perms, now: ctx.now });
+    } catch (e) {
+      if (e.code) throw e;
+      throw Z_err(/忙碌/.test(e.message) ? 'busy' : 'invalid', e.message);
     }
     return { id: r.單號, case: Z_caseSummary(r.案件, ctx.now) };
   },
@@ -324,12 +351,18 @@ var Z_API_HANDLERS = {
     if (id === '') throw Z_err('invalid', '缺少照片編號');
     // 只能看自己看得到的案件裡的照片
     var store = ctx.env.store;
+    var backOffice = ctx.perms.indexOf('看三店案件') >= 0;
     var ok = store.allCases().some(function (c) {
-      return Z_canSee(ctx, c) && Z_parseJson(c.照片連結, []).indexOf(id) >= 0;
+      if (!Z_canSee(ctx, c)) return false;
+      if (Z_parseJson(c.照片連結, []).indexOf(id) >= 0) return true;
+      return backOffice && Z_parseJson(c.已移除照片, []).indexOf(id) >= 0;
     });
     // 廠商紀錄的照片：只有看得到廠商細節的人
     if (!ok && ctx.perms.indexOf('看廠商細節') >= 0) {
-      ok = store.table('廠商紀錄').some(function (r) { return Z_parseJson(r['照片'], []).indexOf(id) >= 0; });
+      ok = store.table('廠商紀錄').some(function (r) {
+        if (Z_parseJson(r['照片'], []).indexOf(id) >= 0) return true;
+        return Z_parseJson(r['修改紀錄'], []).some(function (ver) { return ((ver.舊 || {}).照片 || []).indexOf(id) >= 0; });
+      });
     }
     if (!ok) throw Z_err('forbidden', '看不到這張照片');
     return ctx.env.files.read(id);

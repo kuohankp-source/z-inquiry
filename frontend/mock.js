@@ -798,6 +798,32 @@
     });
   }
 
+  // 規格 3.2.1：現在可以改哪些（與後端 Z_editRules 相同規則）
+  function editRules(c, user) {
+    const perms = user.perms || [];
+    const has = (p) => perms.includes(p);
+    const open = c['目前狀態'] !== '結案';
+    const round = Number(c['目前第幾輪'] || 1);
+    const hist = c.history || [];
+    const out = { history: [], vendor: [], photos: open && has('門市操作') };
+    if (open && has('問廠商')) (c.vendor || []).forEach((v, i) => out.vendor.push(i));
+    if (!open) return out;
+    let lastReal = -1;
+    let lastAnswer = -1;
+    hist.forEach((h, i) => {
+      if (String(h['動作'] || '').indexOf('修改') !== 0) lastReal = i;
+      if (h['動作'] === '答覆' && Number(h['第幾輪']) === round) lastAnswer = i;
+    });
+    const contactsThisRound = (c.contacts || []).filter((x) => Number(x['第幾輪']) === round).length;
+    if (lastAnswer >= 0 && has('答覆') && c['目前狀態'] === '待聯絡客人' && contactsThisRound === 0) out.history.push(lastAnswer);
+    const rules = { '退回補件': ['退回補件', '待補件'], '補件完成': ['門市操作', '待店長處理'], '轉回店長': ['門市操作', '待店長處理'] };
+    if (lastReal >= 0) {
+      const r = rules[hist[lastReal]['動作']];
+      if (r && has(r[0]) && c['目前狀態'] === r[1]) out.history.push(lastReal);
+    }
+    return out;
+  }
+
   function getTodoCases() {
     const todoStates = new Set(['待補件', '待聯絡客人', '聯絡中', '客人已回應']);
     const list = db.cases.filter((c) => todoStates.has(c['目前狀態']) && c['店別'] === db.device.store);
@@ -1070,7 +1096,93 @@
         }
         if (found['結案類型'] === '轉客訂單') detailRes.orderDraft = buildOrderDraft(found);
         if ((auth.user.perms || []).includes('看廠商細節')) detailRes.vendor = clone(found.vendor || []);
+        detailRes.editable = editRules(found, auth.user);
+        // 舊版本只給後台；門市只看到「已修改」次數與最新內容
+        detailRes.history.forEach((h) => {
+          h['已修改'] = (h['修改紀錄'] || []).length;
+          if (!isMgr(auth.user)) {
+            delete h['修改紀錄'];
+            h['附加照片'] = (h['附加照片'] || []).filter((f) => !(found['已移除照片'] || []).includes(f));
+          }
+        });
+        (detailRes.vendor || []).forEach((v) => { v['已修改'] = (v['修改紀錄'] || []).length; });
+        if (isMgr(auth.user)) detailRes.case['已移除照片'] = clone(found['已移除照片'] || []);
         return detailRes;
+      }
+
+      case 'edit': {
+        const auth = requireSession(payload);
+        if (auth.errorRes) return auth.errorRes;
+        const id = String(payload.id || '').trim();
+        const found = db.cases.find((c) => c['單號'] === id);
+        if (!found) return { ok: false, error: 'invalid', message: '找不到案件：' + id };
+        const rules = editRules(found, auth.user);
+        const data = payload['資料'] || {};
+        const n = Number(payload['序號']);
+        const now = new Date().toISOString();
+        const txt = (k) => String(data[k] == null ? '' : data[k]).trim();
+        const bad = (m) => ({ ok: false, error: 'invalid', message: m });
+        let logAction = '';
+        let logNote = '';
+        let logPhotos = [];
+        if (payload['目標'] === '廠商紀錄') {
+          if (!rules.vendor.includes(n)) return bad('這筆廠商紀錄現在不能修改');
+          const v = found.vendor[n];
+          const nv = { '廠商': txt('廠商'), '內容': txt('內容'), '照片': (data['照片'] || []).slice() };
+          if (v['類型'] === '已問' && (!nv['廠商'] || !nv['內容'])) return bad('「已問」要填廠商和內容');
+          if (v['類型'] === '回覆' && !nv['內容']) return bad('請填寫廠商回覆內容');
+          const old = { '廠商': v['廠商'] || '', '內容': v['內容'] || '', '照片': clone(v['照片'] || []) };
+          if (JSON.stringify(old) === JSON.stringify(nv)) return bad('沒有任何修改');
+          v['修改紀錄'] = (v['修改紀錄'] || []).concat([{ '時間': now, '人員代碼': auth.user.code, '舊': old }]);
+          Object.assign(v, nv);
+          logAction = '修改廠商紀錄';
+          logNote = '（廠商紀錄，僅後台可見）';
+        } else if (payload['目標'] === '處理紀錄') {
+          if (!rules.history.includes(n)) return bad('這筆紀錄現在不能修改');
+          const h = found.history[n];
+          const note = txt('內部說明');
+          if (!note) return bad('說明不能是空的');
+          const old = { '內部說明': h['內部說明'] || '' };
+          if (h['動作'] === '答覆') {
+            const msg = txt('給客人的訊息');
+            if (!msg) return bad('給客人的訊息不能是空的');
+            const opts = (data['選項'] || []).map((x) => String(x).trim()).filter(Boolean);
+            old['給客人的訊息'] = h['給客人的訊息'] || '';
+            old['提供給客人的選項'] = clone(h['提供給客人的選項'] || []);
+            if (old['內部說明'] === note && old['給客人的訊息'] === msg && JSON.stringify(old['提供給客人的選項']) === JSON.stringify(opts)) return bad('沒有任何修改');
+            h['給客人的訊息'] = msg;
+            h['提供給客人的選項'] = opts;
+            found['最新給客人的訊息'] = msg;
+            found['本輪選項'] = clone(opts);
+            logNote = '店長修改了第 ' + h['第幾輪'] + ' 輪的答覆';
+          } else {
+            if (old['內部說明'] === note) return bad('沒有任何修改');
+            logNote = '說明改為：' + note;
+          }
+          h['修改紀錄'] = (h['修改紀錄'] || []).concat([{ '時間': now, '人員代碼': auth.user.code, '舊': old }]);
+          h['內部說明'] = note;
+          logAction = { '答覆': '修改答覆', '退回補件': '修改退回補件', '補件完成': '修改補件說明', '轉回店長': '修改追問內容' }[h['動作']];
+        } else if (payload['目標'] === '照片') {
+          if (!rules.photos) return bad('現在不能修改照片');
+          const add = data['加'] || [];
+          const del = data['移除'] || [];
+          if (!add.length && !del.length) return bad('沒有任何修改');
+          const next = (found['照片'] || []).filter((f) => !del.includes(f)).concat(add);
+          if (!next.length) return bad('至少要留 1 張照片');
+          found['照片'] = next;
+          found['已移除照片'] = (found['已移除照片'] || []).concat(del);
+          logAction = '修改照片';
+          logNote = [add.length ? '補加 ' + add.length + ' 張' : '', del.length ? '移除 ' + del.length + ' 張' : ''].filter(Boolean).join('、');
+          logPhotos = clone(add);
+        } else {
+          return bad('不認得要修改的項目');
+        }
+        found.history.push({
+          '第幾輪': found['目前第幾輪'], '動作': logAction, '前狀態': found['目前狀態'], '後狀態': found['目前狀態'],
+          '內部說明': logNote, '給客人的訊息': '', '提供給客人的選項': [], '附加照片': logPhotos,
+          '人員代碼': auth.user.code, '時間': now
+        });
+        return { ok: true, id, case: toSummary(found) };
       }
 
       case 'upload': {
