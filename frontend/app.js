@@ -1099,6 +1099,219 @@
     });
   }
 
+  // ===== 廠商照片：讀圖、合成給廠商的圖片、下載（規格 4.2 廠商照片） =====
+
+  async function loadPhotoDataUrl(fid) {
+    if (state.photoCache[fid]) return state.photoCache[fid];
+    const res = await api({ action: 'photo', fileId: fid });
+    if (!res.ok) throw new Error(res.message || '照片載入失敗');
+    const url = `data:${res.mimeType || 'image/jpeg'};base64,${res.data}`;
+    state.photoCache[fid] = url;
+    return url;
+  }
+
+  function loadImageEl(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('照片無法顯示'));
+      img.src = src;
+    });
+  }
+
+  /** 已上傳的照片 → 畫布（給編輯另存用），長邊不超過 1280 */
+  async function photoToCanvas(fid) {
+    const img = await loadImageEl(await loadPhotoDataUrl(fid));
+    let w = img.naturalWidth || img.width || 800;
+    let h = img.naturalHeight || img.height || 600;
+    const r = Math.min(1, MAX_IMAGE_EDGE / Math.max(w, h));
+    w = Math.round(w * r);
+    h = Math.round(h * r);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return c;
+  }
+
+  const CANVAS_FONT = '"PingFang TC","Microsoft JhengHei","Noto Sans TC","Heiti TC",sans-serif';
+
+  /** 逐字斷行（中文沒有空白，要一個字一個字量） */
+  function wrapText(ctx, text, maxWidth) {
+    const out = [];
+    String(text || '').split('\n').forEach((para) => {
+      let line = '';
+      for (const ch of Array.from(para)) {
+        if (ctx.measureText(line + ch).width > maxWidth && line) {
+          out.push(line);
+          line = ch;
+        } else {
+          line += ch;
+        }
+      }
+      out.push(line);
+    });
+    return out;
+  }
+
+  function twDate(iso) {
+    const d = iso ? new Date(iso) : new Date();
+    return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  }
+
+  /**
+   * 合成給廠商的圖片：詢問單號、日期、詢問商品、店長文字、勾選的照片。
+   * 不放店名、客人姓名與電話（規格 4.2）。
+   */
+  async function buildVendorImage(c, v) {
+    const W = 1080, PAD = 48, GAP = 20;
+    const inner = W - PAD * 2;
+    const fids = Array.isArray(v['照片']) ? v['照片'] : [];
+    const imgs = [];
+    for (const fid of fids) imgs.push(await loadImageEl(await loadPhotoDataUrl(fid)));
+
+    const measure = document.createElement('canvas').getContext('2d');
+    measure.font = `bold 38px ${CANVAS_FONT}`;
+    const productLines = c['詢問商品'] ? wrapText(measure, '商品：' + c['詢問商品'], inner) : [];
+    measure.font = `34px ${CANVAS_FONT}`;
+    const bodyLines = v['內容'] ? wrapText(measure, v['內容'], inner) : [];
+
+    // 照片：1～2 張一欄，3 張以上兩欄
+    const cols = imgs.length >= 3 ? 2 : 1;
+    const cellW = cols === 2 ? (inner - GAP) / 2 : inner;
+    const rows = [];
+    for (let i = 0; i < imgs.length; i += cols) {
+      const row = imgs.slice(i, i + cols).map((img) => {
+        const w = img.naturalWidth || img.width || 1;
+        const h = img.naturalHeight || img.height || 1;
+        return { img, w: cellW, h: cellW * (h / w) };
+      });
+      rows.push({ items: row, h: Math.max.apply(null, row.map((x) => x.h)) });
+    }
+
+    let H = PAD + 52 + 44;                          // 單號、日期
+    if (productLines.length) H += 24 + productLines.length * 52;
+    if (bodyLines.length) H += 24 + bodyLines.length * 48;
+    if (rows.length) H += 32 + rows.reduce((s, r) => s + r.h, 0) + GAP * (rows.length - 1);
+    H += PAD;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = Math.ceil(H);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, canvas.height);
+    ctx.textBaseline = 'top';
+
+    let y = PAD;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `bold 44px ${CANVAS_FONT}`;
+    ctx.fillText('詢問單號 ' + c['單號'], PAD, y);
+    y += 52;
+    ctx.fillStyle = '#64748b';
+    ctx.font = `30px ${CANVAS_FONT}`;
+    ctx.fillText(twDate(v['時間']), PAD, y);
+    y += 44;
+
+    if (productLines.length) {
+      y += 24;
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold 38px ${CANVAS_FONT}`;
+      productLines.forEach((ln) => { ctx.fillText(ln, PAD, y); y += 52; });
+    }
+    if (bodyLines.length) {
+      y += 24;
+      ctx.fillStyle = '#1e293b';
+      ctx.font = `34px ${CANVAS_FONT}`;
+      bodyLines.forEach((ln) => { ctx.fillText(ln, PAD, y); y += 48; });
+    }
+    if (rows.length) {
+      y += 32;
+      rows.forEach((r, ri) => {
+        r.items.forEach((it, ci) => {
+          ctx.drawImage(it.img, PAD + ci * (cellW + GAP), y, it.w, it.h);
+        });
+        y += r.h + (ri < rows.length - 1 ? GAP : 0);
+      });
+    }
+    return canvas;
+  }
+
+  function canvasToBlob(canvas) {
+    return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+  }
+
+  /** 手機平板：叫出分享（可存到相簿或直接傳 Line）；電腦：直接下載 */
+  async function saveFiles(files) {
+    const touch = (navigator.maxTouchPoints || 0) > 0;
+    if (touch && navigator.canShare && navigator.canShare({ files })) {
+      try {
+        await navigator.share({ files });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    for (const f of files) {
+      const url = URL.createObjectURL(f);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = f.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+
+  function ymdCompact(iso) {
+    return twDate(iso).replace(/\D/g, '');
+  }
+
+  function bindVendorButtons(container, data) {
+    const c = data.case;
+    const vendor = Array.isArray(data.vendor) ? data.vendor : [];
+    container.querySelectorAll('[data-vendor-img]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = vendor[Number(btn.getAttribute('data-vendor-img'))];
+        if (!v) return;
+        withButtonLock(btn, async () => {
+          try {
+            const blob = await canvasToBlob(await buildVendorImage(c, v));
+            await saveFiles([new File([blob], `${c['單號']}_給廠商_${ymdCompact(v['時間'])}.jpg`, { type: 'image/jpeg' })]);
+          } catch (e) {
+            showToast(e.message || '圖片產生失敗', 'error');
+          }
+        }, '產生圖片中…');
+      });
+    });
+    container.querySelectorAll('[data-vendor-dl]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = vendor[Number(btn.getAttribute('data-vendor-dl'))];
+        if (!v || !(v['照片'] || []).length) return;
+        withButtonLock(btn, async () => {
+          try {
+            const files = [];
+            let i = 0;
+            for (const fid of v['照片']) {
+              i += 1;
+              const blob = await (await fetch(await loadPhotoDataUrl(fid))).blob();
+              const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+              files.push(new File([blob], `${c['單號']}_照片${i}.${ext}`, { type: blob.type || 'image/jpeg' }));
+            }
+            await saveFiles(files);
+          } catch (e) {
+            showToast(e.message || '照片下載失敗', 'error');
+          }
+        }, '準備照片中…');
+      });
+    });
+  }
+
   // ===== 店長／老闆後台（規格 4.2） =====
 
   const MANAGER_GROUP_ORDER = ['待店長處理', '待詢問廠商', '等廠商回覆'];
@@ -1228,7 +1441,7 @@
   function renderVendorHtml(vendor) {
     if (!Array.isArray(vendor)) return '';
     const items = vendor.length
-      ? vendor.map((v) => `
+      ? vendor.map((v, vi) => `
           <div class="vendor-item">
             <div class="vendor-head">
               <span class="badge badge-status-default">第 ${escapeHtml(v['第幾輪'] || 1)} 輪・${escapeHtml(v['類型'])}</span>
@@ -1236,6 +1449,14 @@
               <span class="vendor-time">${escapeHtml(v['人員代碼'] || '')}・${escapeHtml(formatTWTime(v['時間']))}</span>
             </div>
             ${v['內容'] ? `<div class="vendor-body">${escapeHtml(v['內容'])}</div>` : ''}
+            ${renderPhotoSlots(v['照片'] || [], '廠商照片')}
+            ${v['類型'] === '待問' || v['類型'] === '已問' || (v['照片'] || []).length ? `
+              <div class="vendor-actions">
+                ${v['類型'] === '待問' || v['類型'] === '已問'
+                  ? `<button type="button" class="btn btn-primary btn-sm" data-vendor-img="${vi}">下載給廠商的圖片</button>` : ''}
+                ${(v['照片'] || []).length
+                  ? `<button type="button" class="btn btn-outline btn-sm" data-vendor-dl="${vi}">下載照片（${v['照片'].length}）</button>` : ''}
+              </div>` : ''}
           </div>`).join('')
       : '<p style="color:var(--text-soft); margin:0;">還沒有廠商紀錄</p>';
     return `
@@ -1248,18 +1469,23 @@
   // 店長動作的輸入欄設定。tpl＝常用回覆類別（規格 4.2.3）
   const MANAGER_ACTION_FORMS = {
     '待問廠商': {
+      vendorPick: true,
       fields: [
         { key: '廠商', label: '預計詢問的廠商', type: 'text', placeholder: '例：Arai 總代理（選填）' },
         { key: '內容', label: '備註', type: 'textarea', tpl: '對廠商', placeholder: '要問什麼（選填）' }
       ]
     },
     '已問廠商': {
+      vendorPick: true,
+      prefillFromAsk: true,
       fields: [
         { key: '廠商', label: '詢問的廠商', type: 'text', required: true, placeholder: '例：Arai 總代理' },
         { key: '內容', label: '聯絡內容', type: 'textarea', required: true, tpl: '對廠商', placeholder: '問了什麼' }
       ]
     },
     '記錄廠商回覆': {
+      photos: true,
+      vendorLimit: true,
       fields: [
         { key: '廠商', label: '廠商', type: 'text', placeholder: '哪一家回覆（選填）' },
         { key: '內容', label: '廠商回覆內容', type: 'textarea', required: true, placeholder: '廠商怎麼說' }
@@ -1320,8 +1546,9 @@
   }
 
   /** 照片挑選（含編輯）＋上傳，給店長動作用 */
-  function bindPhotoPicker(box, picked, errEl) {
+  function bindPhotoPicker(box, picked, errEl, roomFn) {
     const maxPhotos = Number(state.options['照片上限']) || 3;
+    const room = roomFn || (() => maxPhotos - picked.length);
     const camInput = box.querySelector('#mf-camera-input');
     const galInput = box.querySelector('#mf-gallery-input');
     const gridEl = box.querySelector('#mf-photo-grid');
@@ -1342,8 +1569,8 @@
     async function addFiles(files) {
       errEl.classList.add('hidden');
       for (const f of Array.from(files || [])) {
-        if (picked.length >= maxPhotos) {
-          showToast(`最多附加 ${maxPhotos} 張照片`, 'error');
+        if (room() <= 0) {
+          showToast('照片已達上限', 'error');
           break;
         }
         try {
@@ -1361,6 +1588,7 @@
     box.querySelector('#mf-gallery-btn').addEventListener('click', () => { galInput.value = ''; galInput.click(); });
     camInput.addEventListener('change', (e) => addFiles(e.target.files));
     galInput.addEventListener('change', (e) => addFiles(e.target.files));
+    return { render: renderPicked };
   }
 
   async function uploadPicked(picked, btn, errEl) {
@@ -1385,7 +1613,26 @@
     const form = MANAGER_ACTION_FORMS[actionName];
     if (!form) return;
     const picked = [];
-    const maxPhotos = Number(state.options['照片上限']) || 3;
+    const isVendorForm = Boolean(form.vendorPick || form.vendorLimit);
+    const maxPhotos = isVendorForm
+      ? Number(state.options['廠商照片上限']) || 8
+      : Number(state.options['照片上限']) || 3;
+    const hasPhotoInput = Boolean(form.photos || form.vendorPick);
+
+    // 廠商照片：這張單所有照片（案件照片＋之前廠商紀錄的照片）供勾選
+    const detail = state.currentCaseData || {};
+    const vendorRecs = Array.isArray(detail.vendor) ? detail.vendor : [];
+    const candidates = [];
+    if (form.vendorPick) {
+      (c['照片'] || []).concat(...vendorRecs.map((v) => v['照片'] || [])).forEach((fid) => {
+        if (fid && !candidates.includes(fid)) candidates.push(fid);
+      });
+    }
+    // 已問廠商：帶入同一輪最近一次「待問」的文字與照片
+    const lastAsk = form.prefillFromAsk
+      ? vendorRecs.filter((v) => v['類型'] === '待問' && Number(v['第幾輪']) === Number(c['目前第幾輪'] || 1)).pop()
+      : null;
+    const selected = new Set(lastAsk ? (lastAsk['照片'] || []).filter((f) => candidates.includes(f)) : []);
 
     openModal(`
       <div class="modal-header">
@@ -1393,9 +1640,24 @@
         <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
       </div>
       ${form.fields.map(renderFormField).join('')}
-      ${form.photos ? `
+      ${form.vendorPick && candidates.length ? `
         <div class="form-group">
-          <label class="form-label">附加照片（選填，最多 ${maxPhotos} 張，可畫線、框選）</label>
+          <label class="form-label">這張單的照片（勾選要給廠商的；按「編輯」可畫線、框選，另存成新照片）</label>
+          <div id="mf-pick-grid" class="photo-grid pick-grid">
+            ${candidates.map((fid, i) => `
+              <div class="photo-thumb-card pick-card ${selected.has(fid) ? 'is-picked' : ''}" data-pick-card="${escapeHtml(fid)}">
+                <div class="pick-img" data-pick-img="${escapeHtml(fid)}"><span>載入中…</span></div>
+                <div class="photo-thumb-footer">
+                  <label class="pick-check"><input type="checkbox" data-pick="${escapeHtml(fid)}" ${selected.has(fid) ? 'checked' : ''} /> 照片 ${i + 1}</label>
+                  <button type="button" class="photo-del-btn pick-edit" data-pick-edit="${escapeHtml(fid)}">編輯</button>
+                </div>
+              </div>`).join('')}
+          </div>
+          ${lastAsk ? '<p class="form-hint">已帶入「待問廠商」時勾選的照片和文字，可以再改。</p>' : ''}
+        </div>` : ''}
+      ${hasPhotoInput ? `
+        <div class="form-group">
+          <label class="form-label">${form.vendorPick ? '加新照片' : '附加照片'}（選填，${isVendorForm ? '連同勾選的' : ''}最多 ${maxPhotos} 張，可畫線、框選）</label>
           <div class="photo-actions">
             <button type="button" id="mf-camera-btn" class="btn btn-soft btn-sm">拍照</button>
             <button type="button" id="mf-gallery-btn" class="btn btn-outline btn-sm">從相簿選擇</button>
@@ -1413,7 +1675,59 @@
     `, (box) => {
       const errEl = box.querySelector('#mf-error');
       const submitBtn = box.querySelector('#mf-submit');
-      if (form.photos) bindPhotoPicker(box, picked, errEl);
+      const room = () => maxPhotos - picked.length - selected.size;
+      const picker = hasPhotoInput ? bindPhotoPicker(box, picked, errEl, room) : null;
+
+      // 已問廠商：帶入待問的文字
+      if (lastAsk) {
+        form.fields.forEach((f, idx) => {
+          if (lastAsk[f.key]) box.querySelector(`#mf-${idx}`).value = lastAsk[f.key];
+        });
+      }
+
+      // 勾選舊照片：縮圖、勾選、編輯另存
+      if (form.vendorPick) {
+        candidates.forEach(async (fid) => {
+          const slot = box.querySelector(`[data-pick-img="${fid}"]`);
+          if (!slot) return;
+          try {
+            const url = await loadPhotoDataUrl(fid);
+            slot.innerHTML = `<img src="${url}" alt="照片" />`;
+            slot.querySelector('img').addEventListener('click', () => openLightbox(url));
+          } catch (e) {
+            slot.innerHTML = '<span>載入失敗</span>';
+          }
+        });
+        box.querySelectorAll('[data-pick]').forEach((cb) => cb.addEventListener('change', () => {
+          const fid = cb.getAttribute('data-pick');
+          if (cb.checked) {
+            if (room() <= 0) {
+              cb.checked = false;
+              showToast(`最多 ${maxPhotos} 張照片`, 'error');
+              return;
+            }
+            selected.add(fid);
+          } else {
+            selected.delete(fid);
+          }
+          box.querySelector(`[data-pick-card="${fid}"]`).classList.toggle('is-picked', cb.checked);
+        }));
+        box.querySelectorAll('[data-pick-edit]').forEach((b) => b.addEventListener('click', async () => {
+          if (room() <= 0) {
+            showToast(`最多 ${maxPhotos} 張照片，請先取消勾選幾張`, 'error');
+            return;
+          }
+          try {
+            const edited = await openPhotoEditor(await photoToCanvas(b.getAttribute('data-pick-edit')));
+            if (!edited) return;
+            picked.push(encodeCanvas(edited));
+            picker.render();
+            showToast('已另存成新照片，會一起給廠商', 'success');
+          } catch (e) {
+            showToast(e.message || '照片編輯失敗', 'error');
+          }
+        }));
+      }
 
       // 常用回覆：點「常用」展開清單；點一則→接在輸入欄後面，可再修改
       form.fields.forEach((f, idx) => {
@@ -1480,10 +1794,13 @@
           }
         }
         withButtonLock(submitBtn, async () => {
-          if (form.photos && picked.length) {
+          const chosen = candidates.filter((f) => selected.has(f));
+          if (hasPhotoInput && picked.length) {
             const ids = await uploadPicked(picked, submitBtn, errEl);
             if (!ids) return;
-            data['照片'] = ids;
+            data['照片'] = chosen.concat(ids);
+          } else if (chosen.length) {
+            data['照片'] = chosen;
           }
           submitBtn.textContent = '處理中…';
           const res = await api({ action: 'act', id: c['單號'], '動作': actionName, '資料': data });
@@ -2421,6 +2738,7 @@
 
     // 綁定照片點擊載入與燈箱放大
     bindCasePhotoEvents(elMain);
+    bindVendorButtons(elMain, data);
 
     // 綁定動作按鈕（僅限回應 actions 有的動作）
     elMain.querySelectorAll('[data-case-action]').forEach((btn) => {

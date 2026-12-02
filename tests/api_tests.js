@@ -242,6 +242,24 @@ module.exports = function (Z) {
     assert.ok(acts.indexOf('記錄廠商回覆') < 0);
   });
 
+  test('API 廠商照片：勾選舊照片＋新照片存在廠商紀錄；門市看不到、案件照片不變', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    const old = call(env, { action: 'case', session: boss, id }).case.照片[0];
+    const fresh = call(env, { action: 'upload', session: boss, mimeType: 'image/jpeg', data: 'VVVV' }).fileId;
+    call(env, { action: 'act', session: boss, id, 動作: '待問廠商', 資料: { 廠商: 'Arai', 內容: '問交期', 照片: [old, fresh] } });
+    const d = call(env, { action: 'case', session: boss, id });
+    eq(JSON.stringify(d.vendor[0].照片), JSON.stringify([old, fresh]));
+    eq(d.case.照片.length, 1, '廠商照片不加進案件照片');
+    eq(call(env, { action: 'photo', session: boss, fileId: fresh }).mimeType, 'image/jpeg');
+    fails(env, { action: 'photo', session: s, fileId: fresh }, 'forbidden');
+    assert.ok(call(env, { action: 'case', session: s, id }).history.every(h => h.附加照片.indexOf(fresh) < 0));
+    // 上限 8 張
+    const many = Array.from({ length: 9 }, () => old);
+    fails(env, { action: 'act', session: boss, id, 動作: '已問廠商', 資料: { 廠商: 'A', 內容: 'x', 照片: many } }, 'invalid');
+    eq(call(env, { action: 'home', session: boss }).options.廠商照片上限, 8);
+  });
+
   test('API 待辦排序：逾時優先', () => {
     const { env, s, boss } = setup();
     const a = create(env, s).id, b = create(env, s).id;

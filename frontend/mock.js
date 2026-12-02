@@ -92,6 +92,7 @@
         '現場／客人來電': ['已聯絡到']
       },
       '照片上限': 3,
+      '廠商照片上限': 8,
       '查詢頁對外開放': false,
       '查詢頁網址': ''
     };
@@ -546,7 +547,7 @@
             '給客人的訊息': '', '提供給客人的選項': [], '附加照片': [], '人員代碼': 'S', '時間': offsetISO(-1500) }
         ],
         vendor: [
-          { '第幾輪': 1, '類型': '已問', '廠商': 'SHOEI 總代理', '內容': '問 CNS-1C 深墨片現貨與進價', '人員代碼': 'S', '時間': offsetISO(-1500) }
+          { '第幾輪': 1, '類型': '已問', '廠商': 'SHOEI 總代理', '內容': '問 CNS-1C 深墨片現貨與進價', '人員代碼': 'S', '時間': offsetISO(-1500), '照片': ['mock_photo_9'] }
         ],
         contacts: [], responses: []
       },
@@ -1364,7 +1365,8 @@
           const after = { '待問廠商': '待詢問廠商', '已問廠商': '等廠商回覆', '記錄廠商回覆': prevStatus }[actName];
           found.vendor = found.vendor || [];
           found.vendor.push({ '第幾輪': found['目前第幾輪'], '類型': { '待問廠商': '待問', '已問廠商': '已問', '記錄廠商回覆': '回覆' }[actName],
-            '廠商': String(data['廠商'] || ''), '內容': String(data['內容'] || ''), '人員代碼': auth.user.code, '時間': now });
+            '廠商': String(data['廠商'] || ''), '內容': String(data['內容'] || ''), '人員代碼': auth.user.code, '時間': now,
+            '照片': clone(addPhotos) });
           found['目前狀態'] = after;
           pushHistory(actName, after, { '內部說明': '（廠商紀錄，僅後台可見）' });
           return { ok: true, id, case: toSummary(found) };
