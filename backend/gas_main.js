@@ -80,6 +80,16 @@ function setupZ() {
     if (sh && sh.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(sh);
   });
 
+  // v1.2 調整：轉回店長的條件「未作廢」→「可重開」（轉客訂單的單也不能重開）
+  Z_clearCache();
+  var fixStore = Z_sheetStore();
+  fixStore.table('流程').forEach(function (r) {
+    if (String(r['單據類型']).trim() === 'Q' && String(r['動作']).trim() === '轉回店長' && String(r['條件']).trim() === '未作廢') {
+      Z_migrateFlowCondition('轉回店長', '可重開');
+      topped.push('流程.轉回店長 條件改為可重開');
+    }
+  });
+
   // 照片資料夾（老闆的雲端硬碟，私人）
   Z_clearCache();
   var folderNote = Z_ensurePhotoFolder();
@@ -181,4 +191,19 @@ function Z_installTriggers() {
   });
   ScriptApp.newTrigger('Z_hourlyTick').timeBased().everyHours(1).create();
   return '已安裝每小時排程（Google 會在每小時的固定某分鐘執行）';
+}
+
+/** 改流程表某個動作（單據類型 Q）的條件欄 */
+function Z_migrateFlowCondition(action, cond) {
+  var sh = Z_ss().getSheetByName('流程');
+  var head = Z_SCHEMA['流程'];
+  var colAction = head.indexOf('動作') + 1, colCond = head.indexOf('條件') + 1, colType = head.indexOf('單據類型') + 1;
+  var n = sh.getLastRow() - 1;
+  if (n < 1) return;
+  var vals = sh.getRange(2, 1, n, head.length).getValues();
+  vals.forEach(function (r, i) {
+    if (String(r[colType - 1]).trim() === 'Q' && String(r[colAction - 1]).trim() === action) {
+      sh.getRange(i + 2, colCond).setValue(cond);
+    }
+  });
 }

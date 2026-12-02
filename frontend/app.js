@@ -355,9 +355,10 @@
     }
   }
 
-  // ===== 瀏覽器端照片壓縮（長邊 1280px、JPEG 品質 0.75） =====
+  // ===== 照片：讀檔 → 編輯（畫線、框選、轉向）→ 壓縮（長邊 1280px、JPEG 品質 0.75） =====
+  // 規格 4.0：只存編輯後的那張；取消編輯＝不加這張照片（回傳 null）。
 
-  function compressImageFile(file) {
+  function loadImageToCanvas(file) {
     return new Promise((resolve, reject) => {
       if (!file || !file.type || !file.type.startsWith('image/')) {
         reject(new Error('請選擇圖片檔案（JPG、PNG、HEIC 等）'));
@@ -388,39 +389,210 @@
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
-
-          let quality = IMAGE_QUALITY;
-          let dataUrl = canvas.toDataURL('image/jpeg', quality);
-          let base64 = dataUrl.split(',')[1] || '';
-          let bytes = Math.floor((base64.length * 3) / 4);
-
-          // 若超過 2MB 上限，嘗試降品質重壓
-          const fallbackQualities = [0.6, 0.45, 0.35];
-          for (let i = 0; i < fallbackQualities.length && bytes > MAX_UPLOAD_BYTES; i++) {
-            quality = fallbackQualities[i];
-            dataUrl = canvas.toDataURL('image/jpeg', quality);
-            base64 = dataUrl.split(',')[1] || '';
-            bytes = Math.floor((base64.length * 3) / 4);
-          }
-
-          if (bytes > MAX_UPLOAD_BYTES) {
-            reject(new Error('壓縮後照片仍超過 2MB 上限，請改用較小圖片'));
-            return;
-          }
-
-          resolve({
-            mimeType: 'image/jpeg',
-            base64,
-            dataUrl,
-            width: w,
-            height: h,
-            bytes,
-            fileId: null
-          });
+          resolve(canvas);
         };
         img.src = reader.result;
       };
       reader.readAsDataURL(file);
+    });
+  }
+
+  function encodeCanvas(canvas) {
+    let quality = IMAGE_QUALITY;
+    let dataUrl = canvas.toDataURL('image/jpeg', quality);
+    let base64 = dataUrl.split(',')[1] || '';
+    let bytes = Math.floor((base64.length * 3) / 4);
+    // 若超過 2MB 上限，嘗試降品質重壓
+    const fallbackQualities = [0.6, 0.45, 0.35];
+    for (let i = 0; i < fallbackQualities.length && bytes > MAX_UPLOAD_BYTES; i++) {
+      quality = fallbackQualities[i];
+      dataUrl = canvas.toDataURL('image/jpeg', quality);
+      base64 = dataUrl.split(',')[1] || '';
+      bytes = Math.floor((base64.length * 3) / 4);
+    }
+    if (bytes > MAX_UPLOAD_BYTES) throw new Error('壓縮後照片仍超過 2MB 上限，請改用較小圖片');
+    return { mimeType: 'image/jpeg', base64, dataUrl, width: canvas.width, height: canvas.height, bytes, fileId: null };
+  }
+
+  /** 選好一張照片後：先編輯再壓縮。按「取消」回傳 null。 */
+  async function compressImageFile(file) {
+    const canvas = await loadImageToCanvas(file);
+    const edited = await openPhotoEditor(canvas);
+    if (!edited) return null;
+    return encodeCanvas(edited);
+  }
+
+  function cloneCanvas(src) {
+    const c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    c.getContext('2d').drawImage(src, 0, 0);
+    return c;
+  }
+
+  /**
+   * 照片編輯畫面（全螢幕）。工具：畫線、框選、轉向、上一步。
+   * 回傳 Promise<canvas|null>。
+   */
+  function openPhotoEditor(sourceCanvas) {
+    return new Promise((resolve) => {
+      const UNDO_LIMIT = 15;
+      const COLOR = '#ef2b2b';
+      let work = cloneCanvas(sourceCanvas);
+      const undo = [];
+      let tool = 'pen';
+      let dragging = null; // { start:[x,y], snapshot, last:[x,y] }
+
+      const wrap = document.createElement('div');
+      wrap.className = 'photo-editor';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-modal', 'true');
+      wrap.setAttribute('aria-label', '編輯照片');
+      wrap.innerHTML = `
+        <div class="pe-top">
+          <button type="button" class="btn btn-ghost pe-cancel">取消</button>
+          <div class="pe-title">編輯照片</div>
+          <button type="button" class="btn btn-primary pe-done">完成</button>
+        </div>
+        <div class="pe-stage"><canvas class="pe-canvas"></canvas></div>
+        <div class="pe-tools">
+          <button type="button" class="pe-tool is-active" data-tool="pen" aria-pressed="true"><span class="pe-ico">✏️</span>畫線</button>
+          <button type="button" class="pe-tool" data-tool="rect" aria-pressed="false"><span class="pe-ico">▢</span>框選</button>
+          <button type="button" class="pe-tool" data-cmd="rotate"><span class="pe-ico">⟳</span>轉向</button>
+          <button type="button" class="pe-tool" data-cmd="undo" disabled><span class="pe-ico">↶</span>上一步</button>
+        </div>
+        <div class="pe-hint">用手指在照片上畫線；不需要編輯直接按「完成」</div>`;
+      document.body.appendChild(wrap);
+      document.body.classList.add('pe-open');
+
+      const view = wrap.querySelector('.pe-canvas');
+      const vctx = view.getContext('2d');
+      const undoBtn = wrap.querySelector('[data-cmd="undo"]');
+      const hint = wrap.querySelector('.pe-hint');
+
+      function lineWidth() {
+        return Math.max(4, Math.round(Math.max(work.width, work.height) / 180));
+      }
+      function paint() {
+        if (view.width !== work.width || view.height !== work.height) {
+          view.width = work.width;
+          view.height = work.height;
+        }
+        vctx.drawImage(work, 0, 0);
+      }
+      function pushUndo() {
+        undo.push(cloneCanvas(work));
+        if (undo.length > UNDO_LIMIT) undo.shift();
+        undoBtn.disabled = false;
+      }
+      function toImageXY(ev) {
+        const r = view.getBoundingClientRect();
+        return [
+          ((ev.clientX - r.left) / r.width) * work.width,
+          ((ev.clientY - r.top) / r.height) * work.height
+        ];
+      }
+      function strokeStyle(ctx) {
+        ctx.strokeStyle = COLOR;
+        ctx.lineWidth = lineWidth();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+      }
+
+      function setTool(t) {
+        tool = t;
+        wrap.querySelectorAll('[data-tool]').forEach((b) => {
+          const on = b.dataset.tool === t;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        hint.textContent = t === 'pen'
+          ? '用手指在照片上畫線；不需要編輯直接按「完成」'
+          : '用手指拉出方框，把要注意的地方框起來';
+      }
+
+      view.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        if (dragging) return;
+        try { view.setPointerCapture(ev.pointerId); } catch (e) { /* 舊瀏覽器 */ }
+        pushUndo();
+        const p = toImageXY(ev);
+        dragging = { id: ev.pointerId, start: p, last: p, snapshot: tool === 'rect' ? cloneCanvas(work) : null };
+        if (tool === 'pen') {
+          const ctx = work.getContext('2d');
+          strokeStyle(ctx);
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], lineWidth() / 2, 0, Math.PI * 2);
+          ctx.fillStyle = COLOR;
+          ctx.fill();
+          paint();
+        }
+      });
+      view.addEventListener('pointermove', (ev) => {
+        if (!dragging || ev.pointerId !== dragging.id) return;
+        ev.preventDefault();
+        const p = toImageXY(ev);
+        const ctx = work.getContext('2d');
+        if (tool === 'pen') {
+          strokeStyle(ctx);
+          ctx.beginPath();
+          ctx.moveTo(dragging.last[0], dragging.last[1]);
+          ctx.lineTo(p[0], p[1]);
+          ctx.stroke();
+        } else {
+          ctx.drawImage(dragging.snapshot, 0, 0);
+          strokeStyle(ctx);
+          const s = dragging.start;
+          ctx.strokeRect(Math.min(s[0], p[0]), Math.min(s[1], p[1]), Math.abs(p[0] - s[0]), Math.abs(p[1] - s[1]));
+        }
+        dragging.last = p;
+        paint();
+      });
+      function endDrag(ev) {
+        if (!dragging || ev.pointerId !== dragging.id) return;
+        // 框選只點一下沒拉開：當作沒畫
+        if (tool === 'rect') {
+          const s = dragging.start, p = dragging.last;
+          if (Math.abs(p[0] - s[0]) < 6 && Math.abs(p[1] - s[1]) < 6) {
+            work = undo.pop();
+            undoBtn.disabled = undo.length === 0;
+            paint();
+          }
+        }
+        dragging = null;
+      }
+      view.addEventListener('pointerup', endDrag);
+      view.addEventListener('pointercancel', endDrag);
+
+      wrap.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+      wrap.querySelector('[data-cmd="rotate"]').addEventListener('click', () => {
+        pushUndo();
+        const r = document.createElement('canvas');
+        r.width = work.height;
+        r.height = work.width;
+        const ctx = r.getContext('2d');
+        ctx.translate(r.width, 0);
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(work, 0, 0);
+        work = r;
+        paint();
+      });
+      undoBtn.addEventListener('click', () => {
+        if (!undo.length) return;
+        work = undo.pop();
+        undoBtn.disabled = undo.length === 0;
+        paint();
+      });
+
+      function finish(result) {
+        wrap.remove();
+        document.body.classList.remove('pe-open');
+        resolve(result);
+      }
+      wrap.querySelector('.pe-cancel').addEventListener('click', () => finish(null));
+      wrap.querySelector('.pe-done').addEventListener('click', () => finish(work));
+
+      paint();
     });
   }
 
@@ -1124,6 +1296,7 @@
         }
         try {
           const compressed = await compressImageFile(file);
+          if (!compressed) continue; // 取消編輯
           pickedPhotos.push(compressed);
           renderPhotoThumbs();
         } catch (err) {
@@ -1453,6 +1626,8 @@
       '補件完成': { cls: 'btn-primary', label: '補件完成' },
       '轉回店長': { cls: 'btn-soft', label: '轉回店長（客人追問）' },
       '結案': { cls: 'btn-success', label: '結案' },
+      '轉客訂單': { cls: 'btn-primary', label: '轉客訂單' },
+      '填客訂單號': { cls: 'btn-primary', label: c['關聯單號'] ? '更正客訂單號' : '填客訂單號' },
       '修改基本資料': { cls: 'btn-outline', label: '修改基本資料' }
     };
 
@@ -1608,6 +1783,24 @@
       </div>
     `;
 
+    // 轉客訂單區塊（規格 3.6）：客訂資料可複製、客訂單號
+    const orderHtml = c['結案類型'] === '轉客訂單'
+      ? `
+        <div class="card order-box">
+          <div class="customer-msg-head">
+            <h2 class="card-title" style="margin:0;">已轉客訂單</h2>
+            ${data.orderDraft ? '<button type="button" id="copy-order-btn" class="btn btn-primary btn-sm">複製客訂資料</button>' : ''}
+          </div>
+          <div class="order-id-line">客訂單號：${
+            c['關聯單號']
+              ? `<strong class="mono">${escapeHtml(c['關聯單號'])}</strong>`
+              : '<span class="order-id-missing">尚未填寫（輸入客訂單後，按下方「填客訂單號」）</span>'
+          }</div>
+          ${data.orderDraft ? `<pre class="order-draft">${escapeHtml(data.orderDraft)}</pre>` : ''}
+        </div>
+      `
+      : '';
+
     // 最新給客人的訊息區塊
     const latestMsgHtml = c['最新給客人的訊息']
       ? `
@@ -1722,6 +1915,7 @@
           }
         </div>
 
+        ${orderHtml}
         ${latestMsgHtml}
         ${actionsHtml}
         ${responsesHtml}
@@ -1750,6 +1944,22 @@
           showToast('已複製給客人的訊息', 'success');
           setTimeout(() => {
             if (document.body.contains(copyLatestBtn)) copyLatestBtn.textContent = '複製';
+          }, 2000);
+        } else {
+          showToast('複製失敗，請手動選取複製', 'error');
+        }
+      });
+    }
+
+    const copyOrderBtn = document.getElementById('copy-order-btn');
+    if (copyOrderBtn) {
+      copyOrderBtn.addEventListener('click', async () => {
+        const ok = await copyText(data.orderDraft);
+        if (ok) {
+          copyOrderBtn.textContent = '已複製';
+          showToast('已複製客訂資料，請貼到客訂單', 'success');
+          setTimeout(() => {
+            if (document.body.contains(copyOrderBtn)) copyOrderBtn.textContent = '複製客訂資料';
           }, 2000);
         } else {
           showToast('複製失敗，請手動選取複製', 'error');
@@ -1786,6 +1996,8 @@
         else if (act === '轉回店長') openNotePhotoModal(c, '轉回店長', '客人追問內容', '請填寫客人追問了什麼問題…');
         else if (act === '結案') openCloseCaseModal(c);
         else if (act === '修改基本資料') openEditCaseModal(c);
+        else if (act === '轉客訂單') openToOrderModal(c);
+        else if (act === '填客訂單號') openOrderIdModal(c);
       });
     });
   }
@@ -2034,6 +2246,7 @@
             }
             try {
               const comp = await compressImageFile(f);
+              if (!comp) continue; // 取消編輯
               picked.push(comp);
               renderPicked();
             } catch (err) {
@@ -2213,6 +2426,100 @@
             },
             '處理中…'
           );
+        });
+      }
+    );
+  }
+
+  // ===== 動作 Modal：轉客訂單（規格 3.6，二次確認） =====
+
+  function openToOrderModal(c) {
+    openModal(
+      `
+      <div class="modal-header">
+        <h3 class="modal-title">轉客訂單（${escapeHtml(c['單號'])}）</h3>
+        <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
+      </div>
+      <div style="padding:14px; border-radius:10px; background:var(--warning-soft); border:1px solid var(--warning-border); margin-bottom:14px;">
+        <div style="font-weight:800; color:var(--warning); margin-bottom:6px;">客人決定訂購了嗎？</div>
+        <div>確認後這張詢問單會<strong>結案</strong>（結案類型：轉客訂單），之後不能再轉回店長。</div>
+        <p class="form-hint" style="margin-top:8px;">接下來畫面會出現「客訂資料」，按「複製客訂資料」貼到客訂單；輸入完再把客訂單號填回來。</p>
+      </div>
+      <div id="to-order-err" class="form-error hidden"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-modal>取消</button>
+        <button type="button" id="to-order-confirm" class="btn btn-primary">確定轉客訂單</button>
+      </div>
+    `,
+      (box) => {
+        const errEl = box.querySelector('#to-order-err');
+        const btn = box.querySelector('#to-order-confirm');
+        btn.addEventListener('click', () => {
+          errEl.classList.add('hidden');
+          withButtonLock(btn, async () => {
+            const res = await api({ action: 'act', id: c['單號'], '動作': '轉客訂單', '資料': {} });
+            if (!res.ok) {
+              if (!res.handled) {
+                errEl.textContent = res.message;
+                errEl.classList.remove('hidden');
+              }
+              return;
+            }
+            closeModal();
+            showToast(`${c['單號']} 已轉客訂單，請複製客訂資料`, 'success');
+            await navigateToCase(c['單號']);
+          }, '處理中…');
+        });
+      }
+    );
+  }
+
+  // ===== 動作 Modal：填客訂單號（可重填更正） =====
+
+  function openOrderIdModal(c) {
+    openModal(
+      `
+      <div class="modal-header">
+        <h3 class="modal-title">${c['關聯單號'] ? '更正' : '填寫'}客訂單號（${escapeHtml(c['單號'])}）</h3>
+        <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="order-id-input">客訂單號<span class="req">*</span></label>
+        <input id="order-id-input" class="form-control mono" type="text" autocomplete="off" autocapitalize="characters"
+               placeholder="例：CS26120201" value="${escapeHtml(c['關聯單號'] || '')}" />
+        <p class="form-hint">輸入客訂單後拿到的單號（C 開頭）。填錯可以再按一次更正，系統會留紀錄。</p>
+      </div>
+      <div id="order-id-err" class="form-error hidden"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-modal>取消</button>
+        <button type="button" id="order-id-save" class="btn btn-primary">儲存</button>
+      </div>
+    `,
+      (box) => {
+        const input = box.querySelector('#order-id-input');
+        const errEl = box.querySelector('#order-id-err');
+        const btn = box.querySelector('#order-id-save');
+        btn.addEventListener('click', () => {
+          errEl.classList.add('hidden');
+          const val = input.value.trim().toUpperCase().replace(/\s+/g, '');
+          if (!val) {
+            errEl.textContent = '請輸入客訂單號';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          withButtonLock(btn, async () => {
+            const res = await api({ action: 'act', id: c['單號'], '動作': '填客訂單號', '資料': { '客訂單號': val } });
+            if (!res.ok) {
+              if (!res.handled) {
+                errEl.textContent = res.message;
+                errEl.classList.remove('hidden');
+              }
+              return;
+            }
+            closeModal();
+            showToast(`已記錄客訂單號 ${val}`, 'success');
+            await navigateToCase(c['單號']);
+          }, '儲存中…');
         });
       }
     );

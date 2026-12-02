@@ -1276,3 +1276,52 @@ textarea.form-control {
     grid-column: 1 / -1;
   }
 }
+
+/* ===== 照片編輯（規格 4.0） ===== */
+body.pe-open { overflow: hidden; }
+.photo-editor {
+  position: fixed; inset: 0; z-index: 70;
+  display: flex; flex-direction: column;
+  background: #111827; color: #fff;
+}
+.pe-top {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 10px 12px; background: #0b1220;
+}
+.pe-top .btn-ghost { color: #e5e7eb; border-color: #374151; background: transparent; }
+.pe-title { font-weight: 700; font-size: 17px; }
+.pe-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  padding: 8px; overflow: hidden;
+}
+.pe-canvas {
+  max-width: 100%; max-height: 100%;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  background: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.5);
+}
+.pe-tools {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  padding: 10px 12px 4px; background: #0b1220;
+}
+.pe-tool {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  min-height: 58px; border-radius: 10px; border: 1px solid #374151;
+  background: #1f2937; color: #f9fafb; font-size: 15px; cursor: pointer;
+}
+.pe-tool .pe-ico { font-size: 20px; line-height: 1.2; }
+.pe-tool.is-active { background: #b91c1c; border-color: #ef4444; }
+.pe-tool:disabled { opacity: .4; cursor: default; }
+.pe-hint {
+  padding: 4px 12px calc(10px + env(safe-area-inset-bottom)); background: #0b1220;
+  text-align: center; font-size: 13px; color: #9ca3af;
+}
+
+/* ===== 轉客訂單（規格 3.6） ===== */
+.order-box { border-color: var(--primary-border); background: var(--primary-soft); }
+.order-id-line { margin: 10px 0; font-size: 16px; }
+.order-id-missing { color: var(--warning); font-weight: 700; }
+.order-draft {
+  margin: 0; padding: 12px; white-space: pre-wrap; word-break: break-word;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  font-family: inherit; font-size: 15px; line-height: 1.6;
+}

@@ -152,6 +152,58 @@ module.exports = function (Z) {
     eq(env._sent[0].hook, 'webhook_老闆');
     assert.ok(env._sent[0].text.indexOf('按結案沒反應') >= 0);
   });
+  // ───── 轉客訂單（規格 3.6） ─────
+  test('API 轉客訂單：要先聯絡到客人；結案後產生客訂資料、填回客訂單號、不能重開', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s, { Line: 'wang01' }).id;
+    call(env, { action: 'act', session: boss, id, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: '有貨，NT$18,800' } });
+    // 還沒聯絡：沒有轉客訂單按鈕，硬送也擋
+    assert.ok(call(env, { action: 'case', session: s, id }).actions.indexOf('轉客訂單') < 0);
+    call(env, { action: 'act', session: s, id, 動作: '記錄聯絡', 資料: { 管道: 'Line', 結果: '已傳送' } });
+    const e = fails(env, { action: 'act', session: s, id, 動作: '轉客訂單', 資料: {} }, 'invalid');
+    assert.ok(e.message.indexOf('已聯絡到') >= 0);
+    call(env, { action: 'act', session: s, id, 動作: '記錄聯絡', 資料: { 管道: 'Line', 結果: '已聯絡到' } });
+    assert.ok(call(env, { action: 'case', session: s, id }).actions.indexOf('轉客訂單') >= 0);
+    const r = call(env, { action: 'act', session: s, id, 動作: '轉客訂單', 資料: {} });
+    eq(r.case.目前狀態, '結案');
+    const d = call(env, { action: 'case', session: s, id });
+    eq(d.case.結案類型, '轉客訂單');
+    assert.ok(d.orderDraft.indexOf(id) >= 0 && d.orderDraft.indexOf('0912345678') >= 0 && d.orderDraft.indexOf('NT$18,800') >= 0);
+    assert.ok(d.orderDraft.indexOf('中友') >= 0);
+    eq(JSON.stringify(d.actions), JSON.stringify(['填客訂單號']), '轉客訂單後不能轉回店長，只能填客訂單號');
+    fails(env, { action: 'act', session: s, id, 動作: '轉回店長', 資料: { 內部說明: 'x' } }, 'invalid');
+    fails(env, { action: 'act', session: s, id, 動作: '填客訂單號', 資料: { 客訂單號: '' } }, 'invalid');
+    call(env, { action: 'act', session: s, id, 動作: '填客訂單號', 資料: { 客訂單號: ' cs26120701 ' } });
+    eq(call(env, { action: 'case', session: s, id }).case.關聯單號, 'CS26120701');
+    call(env, { action: 'act', session: s, id, 動作: '填客訂單號', 資料: { 客訂單號: 'CS26120702' } });
+    const d2 = call(env, { action: 'case', session: s, id });
+    eq(d2.case.關聯單號, 'CS26120702');
+    assert.ok(d2.history.pop().內部說明.indexOf('CS26120701 → CS26120702') >= 0, '重填要留紀錄');
+  });
+  test('API 轉客訂單：客人已回應可直接轉；一般結案的單不能填客訂單號', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    call(env, { action: 'act', session: boss, id, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: '有黑白', 選項: ['黑', '白'] } });
+    env.store.tables['案件'].find(c => c.單號 === id).目前狀態 = '客人已回應';
+    env.store.tables['客人回應'].push({ 單號: id, 第幾輪: 1, 類型: '挑選項', 選擇的選項: '白', 意見: 'L 號', 時間: now });
+    call(env, { action: 'act', session: s, id, 動作: '轉客訂單', 資料: {} });
+    assert.ok(call(env, { action: 'case', session: s, id }).orderDraft.indexOf('客人選擇：白（L 號）') >= 0);
+    const id2 = create(env, s).id;
+    call(env, { action: 'act', session: boss, id: id2, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: 'x' } });
+    call(env, { action: 'act', session: s, id: id2, 動作: '結案', 資料: { 結案類型: '已答覆' } });
+    fails(env, { action: 'act', session: s, id: id2, 動作: '填客訂單號', 資料: { 客訂單號: 'C1234' } }, 'invalid');
+    eq(call(env, { action: 'case', session: s, id: id2 }).orderDraft, undefined);
+  });
+  test('API 店長可上傳照片，答覆、退回補件可附照片', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    const f = call(env, { action: 'upload', session: boss, mimeType: 'image/jpeg', data: 'CCCC' }).fileId;
+    call(env, { action: 'act', session: boss, id, 動作: '退回補件', 資料: { 內部說明: '請重拍紅框處', 照片: [f] } });
+    const d = call(env, { action: 'case', session: s, id });
+    eq(d.case.照片.length, 2);
+    eq(call(env, { action: 'photo', session: s, fileId: f }).mimeType, 'image/jpeg');
+  });
+
   test('API 待辦排序：逾時優先', () => {
     const { env, s, boss } = setup();
     const a = create(env, s).id, b = create(env, s).id;

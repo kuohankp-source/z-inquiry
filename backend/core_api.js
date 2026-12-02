@@ -72,6 +72,31 @@ function Z_actor(ctx) {
   return { 人員代碼: ctx.user.code, 角色: ctx.user.role, 店別: ctx.user.store };
 }
 
+/**
+ * 轉客訂單時給同事複製的客訂資料（試用期手動輸入客訂單；之後改成直接寫入）。
+ * 只放客人與商品資訊，不放廠商紀錄。
+ */
+function Z_orderDraft(c, responses, storeRows) {
+  var storeName = String(c.店別);
+  (storeRows || []).forEach(function (r) { if (String(r['代碼']).trim() === storeName) storeName = String(r['名稱'] || storeName); });
+  var round = Number(c.目前第幾輪 || 1);
+  var pick = (responses || []).filter(function (r) { return r.第幾輪 === round && r.類型 === '挑選項'; }).pop();
+  var lines = [
+    '【詢問單轉客訂】',
+    '詢問單號：' + c.單號,
+    '店別：' + storeName,
+    '客人姓名：' + (c.客人姓名 || ''),
+    '電話：' + (c.電話 || ''),
+    'Line：' + (c.Line || '（無）'),
+    '商品：' + (c.詢問商品 || '（未填）')
+  ];
+  if (pick) lines.push('客人選擇：' + pick.選擇的選項 + (pick.意見 ? '（' + pick.意見 + '）' : ''));
+  if (c.最新給客人的訊息) lines.push('店長答覆：' + c.最新給客人的訊息);
+  lines.push('詢問內容：' + (c.詢問內容 || ''));
+  lines.push('照片：' + Z_parseJson(c.照片連結, []).length + ' 張（在詢問單 ' + c.單號 + ' 裡）');
+  return lines.join('\n');
+}
+
 /** 現在這個人對這張單可以按哪些動作（建檔與客人動作除外） */
 function Z_allowedActions(c, ctx) {
   var store = ctx.env.store;
@@ -83,7 +108,7 @@ function Z_allowedActions(c, ctx) {
     if (ctx.perms.indexOf(String(t['需要的權限']).trim()) < 0) return false;
     if (Z_splitList(t['可從哪些狀態']).indexOf(String(c.目前狀態)) < 0) return false;
     try {
-      return Z_splitList(t['條件']).every(function (cond) { return Z_checkCondition(cond, c, ctx.settings); });
+      return Z_splitList(t['條件']).every(function (cond) { return Z_checkCondition(cond, c, ctx.settings, store); });
     } catch (e) { return false; }
   }).map(function (t) { return String(t['動作']).trim(); });
 }
@@ -211,6 +236,7 @@ var Z_API_HANDLERS = {
     detail.本輪選項 = Z_parseJson(c.本輪選項, []);
     detail.結案類型 = String(c.結案類型 || '');
     detail.結案時間 = Z_iso(c.結案時間);
+    detail.關聯單號 = String(c.關聯單號 || '');
     var out = {
       case: detail,
       history: Z_rowsFor(store, '處理紀錄', id).map(function (r) {
@@ -230,6 +256,7 @@ var Z_API_HANDLERS = {
       actions: Z_allowedActions(c, ctx),
       options: Z_frontOptions(ctx.settings)
     };
+    if (detail.結案類型 === '轉客訂單') out.orderDraft = Z_orderDraft(c, out.responses, store.table('店別'));
     if (ctx.perms.indexOf('看廠商細節') >= 0) {
       out.vendor = Z_rowsFor(store, '廠商紀錄', id).map(function (r) {
         return { 第幾輪: Number(r['第幾輪']), 類型: String(r['類型']), 廠商: String(r['廠商'] || ''),
@@ -252,7 +279,8 @@ var Z_API_HANDLERS = {
   },
 
   upload: function (ctx) {
-    if (ctx.perms.indexOf('門市操作') < 0) throw Z_err('forbidden', '沒有權限上傳照片');
+    var canUpload = ['門市操作', '答覆', '退回補件'].some(function (p) { return ctx.perms.indexOf(p) >= 0; });
+    if (!canUpload) throw Z_err('forbidden', '沒有權限上傳照片');
     var mime = String(ctx.req.mimeType || '');
     var data = String(ctx.req.data || '');
     if (!/^image\/(jpeg|png|webp)$/.test(mime)) throw Z_err('invalid', '只接受 JPEG、PNG、WebP 照片');

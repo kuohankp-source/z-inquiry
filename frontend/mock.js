@@ -614,7 +614,7 @@
           role: '門市',
           store: 'S',
           storeName: '中友',
-          perms: ['門市操作', '修改基本資料', '管理常用提問']
+          perms: ['門市操作', '修改基本資料', '管理常用提問', '轉客訂單']
         }
       },
       sessions: {},
@@ -662,8 +662,33 @@
       '最新給客人的訊息': c['最新給客人的訊息'] || '',
       '本輪選項': clone(c['本輪選項'] || []),
       '結案類型': c['結案類型'] || '',
-      '結案時間': c['結案時間'] || ''
+      '結案時間': c['結案時間'] || '',
+      '關聯單號': c['關聯單號'] || ''
     });
+  }
+
+  // 規格 3.6：模擬後端產生的客訂資料
+  function buildOrderDraft(c) {
+    const lines = [
+      '【詢問單轉客訂】',
+      '詢問單號：' + c['單號'],
+      '店別：' + db.device.storeName,
+      '客人姓名：' + (c['客人姓名'] || ''),
+      '電話：' + (c['電話'] || ''),
+      'Line：' + (c['Line'] || '（無）'),
+      '商品：' + (c['詢問商品'] || '（未填）')
+    ];
+    const pick = (c.responses || []).filter((r) => r['第幾輪'] === c['目前第幾輪'] && r['類型'] === '挑選項').pop();
+    if (pick) lines.push('客人選擇：' + pick['選擇的選項'] + (pick['意見'] ? '（' + pick['意見'] + '）' : ''));
+    if (c['最新給客人的訊息']) lines.push('店長答覆：' + c['最新給客人的訊息']);
+    lines.push('詢問內容：' + (c['詢問內容'] || ''));
+    lines.push('照片：' + (c['照片'] || []).length + ' 張（在詢問單 ' + c['單號'] + ' 裡）');
+    return lines.join('\n');
+  }
+
+  function reachedCustomer(c) {
+    if (c['目前狀態'] === '客人已回應') return true;
+    return (c.contacts || []).some((r) => r['第幾輪'] === c['目前第幾輪'] && r['結果'] === '已聯絡到');
   }
 
   // 依據 規格書 3.2 動作白名單計算門市人員可執行動作
@@ -681,12 +706,16 @@
       if (st === '待聯絡客人' || st === '聯絡中') {
         actions.push('記錄聯絡');
       }
-      if (st === '待聯絡客人' || st === '聯絡中' || st === '客人已回應' || st === '結案') {
+      if ((st === '待聯絡客人' || st === '聯絡中' || st === '客人已回應' || st === '結案') && c['結案類型'] !== '轉客訂單') {
         actions.push('轉回店長');
       }
       if (st === '待補件' || st === '待聯絡客人' || st === '聯絡中' || st === '客人已回應') {
         actions.push('結案');
       }
+    }
+    if (perms.includes('轉客訂單')) {
+      if ((st === '聯絡中' || st === '客人已回應') && reachedCustomer(c)) actions.push('轉客訂單');
+      if (st === '結案' && c['結案類型'] === '轉客訂單') actions.push('填客訂單號');
     }
     if (canEdit && st !== '結案') {
       actions.push('修改基本資料');
@@ -937,7 +966,7 @@
         if (!found) {
           return { ok: false, error: 'invalid', message: '找不到這筆案件：' + id };
         }
-        return {
+        const detailRes = {
           ok: true,
           case: toCaseDetail(found),
           history: clone(found.history || []),
@@ -945,6 +974,8 @@
           responses: clone(found.responses || []),
           actions: computeActions(found, auth.user)
         };
+        if (found['結案類型'] === '轉客訂單') detailRes.orderDraft = buildOrderDraft(found);
+        return detailRes;
       }
 
       case 'upload': {
@@ -1219,6 +1250,43 @@
             '人員代碼': auth.user.code,
             '時間': now
           });
+          return { ok: true, id, case: toSummary(found) };
+        }
+
+        if (actName === '轉客訂單') {
+          if (!computeActions(found, auth.user).includes('轉客訂單')) {
+            return { ok: false, error: 'invalid', message: '要先記錄「已聯絡到」客人，才能轉客訂單' };
+          }
+          found['目前狀態'] = '結案';
+          found['逾時'] = false;
+          found['到期時間'] = '';
+          found['下次聯絡時間'] = '';
+          found['建議下一步'] = '';
+          found['結案類型'] = '轉客訂單';
+          found['結案時間'] = now;
+          found.history.push({
+            '第幾輪': found['目前第幾輪'], '動作': '轉客訂單', '前狀態': prevStatus, '後狀態': '結案',
+            '內部說明': '', '給客人的訊息': '', '提供給客人的選項': [], '附加照片': [],
+            '人員代碼': auth.user.code, '時間': now
+          });
+          return { ok: true, id, case: toSummary(found) };
+        }
+
+        if (actName === '填客訂單號') {
+          const oid = String(data['客訂單號'] || '').trim().toUpperCase().replace(/\s+/g, '');
+          if (found['結案類型'] !== '轉客訂單') {
+            return { ok: false, error: 'invalid', message: '這張單沒有轉客訂單，不能填客訂單號' };
+          }
+          if (!/^[A-Z0-9-]{3,30}$/.test(oid)) {
+            return { ok: false, error: 'invalid', message: '客訂單號格式不對，只能有英文字母、數字' };
+          }
+          found.history.push({
+            '第幾輪': found['目前第幾輪'], '動作': '填客訂單號', '前狀態': '結案', '後狀態': '結案',
+            '內部說明': '客訂單號：' + (found['關聯單號'] ? found['關聯單號'] + ' → ' : '') + oid,
+            '給客人的訊息': '', '提供給客人的選項': [], '附加照片': [],
+            '人員代碼': auth.user.code, '時間': now
+          });
+          found['關聯單號'] = oid;
           return { ok: true, id, case: toSummary(found) };
         }
 
