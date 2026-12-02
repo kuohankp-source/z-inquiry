@@ -158,8 +158,13 @@
   }
 
   function contactHtml(v) {
-    if (!v['門市電話'] && !v['門市LINE']) return '';
-    return `<div class="q-card"><h2 class="q-h2">有問題請聯絡${esc(v['門市'])}</h2>
+    const hasContact = Boolean(v['門市電話'] || v['門市LINE']);
+    // 已結案（含客人按了已知悉）：沒有復原按鈕，請客人直接聯絡門市，門市可用「轉回店長」重開（規格 4.3）
+    const closedNote = v['已結案']
+      ? `<p class="q-meta" style="margin:0 0 4px;">這張詢問單已結案。${v['已回應'] && v['已回應']['類型'] === '已知悉' ? '您已確認不需要再通知。' : ''}還有問題，或是不小心按錯了嗎？請直接聯絡門市，我們會再為您處理。</p>`
+      : '';
+    if (!hasContact) return closedNote ? `<div class="q-card">${closedNote}</div>` : '';
+    return `<div class="q-card">${closedNote}<h2 class="q-h2">${v['已結案'] ? '聯絡' : '有問題請聯絡'}${esc(v['門市'])}</h2>
       <div class="q-row">
         ${v['門市電話'] ? `<a class="q-btn q-btn-outline" href="tel:${esc(String(v['門市電話']).replace(/[^\d+]/g, ''))}">📞 ${esc(v['門市電話'])}</a>` : ''}
         ${v['門市LINE'] && /^https:\/\//.test(v['門市LINE']) ? `<a class="q-btn q-btn-outline" href="${esc(v['門市LINE'])}" target="_blank" rel="noopener noreferrer">LINE 聯絡</a>` : ''}
