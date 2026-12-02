@@ -5,7 +5,8 @@
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Z專案')
     .addItem('清除快取（改完設定後按）', 'Z_clearCache')
-    .addItem('立刻檢查一次通知排程', 'Z_hourlyTick')
+    .addItem('立刻檢查一次通知排程', 'Z_hourlyTickMenu')
+    .addItem('發測試訊息到 Discord（確認 webhook）', 'Z_testDiscord')
     .addItem('自我檢查（跑一張測試單後自動刪除）', 'Z_selfTest')
     .addSeparator()
     .addItem('初始化／補齊工作表', 'setupZ')
@@ -167,6 +168,42 @@ function Z_hourlyTick() {
 }
 
 /** 發 Discord；任何錯誤都回傳 false，不讓一個頻道出錯影響其他頻道 */
+/** 選單版：跑一次排程檢查，並把結果跳出來給老闆看 */
+function Z_hourlyTickMenu() {
+  var r = Z_hourlyTick();
+  if (r === '這個小時沒有排程') {
+    var s = Z_sheetStore().settings();
+    r = '現在不在發送時間內，所以沒有發。' + '\n' + '\n' + '發送時間（整點，晚到 ' + (s['發送容許延遲小時'] || 2) + ' 小時內都會補發）：' + '\n' +
+      '・門市待辦：' + (s['發送時間_門市'] || '') + ' 點' + '\n' +
+      '・店長待問廠商（工作日）：' + (s['發送時間_店長廠商'] || '') + ' 點' + '\n' +
+      '・店長總結：' + (s['發送時間_店長總結'] || '') + ' 點' + '\n' + '\n' +
+      '想馬上確認 Discord 收不收得到，請按「發測試訊息到 Discord」。';
+  }
+  try { SpreadsheetApp.getUi().alert('通知排程', r || '完成', SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) { /* 觸發器執行時沒有畫面 */ }
+  return r;
+}
+
+/** 對每個有填 webhook 的頻道發一則測試訊息，回報哪些成功（不寫排程紀錄、不影響正式排程） */
+function Z_testDiscord() {
+  Z_clearCache();
+  var store = Z_sheetStore(), s = store.settings();
+  var names = {};
+  store.table('店別').forEach(function (r) { names['webhook_' + r['代碼']] = r['名稱'] + '門市'; });
+  names['webhook_店長'] = '店長'; names['webhook_老闆'] = '老闆';
+  var lines = [];
+  Object.keys(names).forEach(function (key) {
+    var url = String(s[key] || '').trim();
+    if (!url) { lines.push('・' + names[key] + '：沒填 webhook，略過'); return; }
+    if (!/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\//.test(url)) { lines.push('・' + names[key] + '：網址看起來不是 Discord webhook，請重新複製'); return; }
+    var ok = Z_sendDiscord(url, '✅ Z專案測試訊息：這裡是「' + names[key] + '」的通知頻道，收到代表設定成功。');
+    lines.push('・' + names[key] + '：' + (ok ? '已發出' : '發送失敗（webhook 可能被刪除或網址不完整）'));
+  });
+  var msg = lines.join('\n');
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert('Discord 測試', msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) { /* 編輯器執行時沒有畫面 */ }
+  return msg;
+}
+
 function Z_sendDiscord(url, text) {
   var parts = Z_chunk(text);
   for (var i = 0; i < parts.length; i++) {
