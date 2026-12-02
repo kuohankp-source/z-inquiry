@@ -1376,3 +1376,14 @@ body.pe-open { overflow: hidden; }
 .tpl-title { margin-top: 6px; }
 .btn-danger-outline { background: var(--surface); color: var(--danger); border-color: var(--danger-border); }
 .btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
+
+/* ===== 廠商照片（勾選、下載） ===== */
+.pick-card { border: 2px solid var(--border); }
+.pick-card.is-picked { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-border); }
+.pick-img { aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
+  background: var(--surface-subtle); color: var(--text-soft); font-size: 13px; overflow: hidden; }
+.pick-img img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+.pick-check { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; cursor: pointer; }
+.pick-check input { width: 20px; height: 20px; }
+.pick-edit { color: var(--primary); }
+.vendor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

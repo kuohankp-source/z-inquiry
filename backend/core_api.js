@@ -138,6 +138,7 @@ function Z_frontOptions(s) {
     結案類型: Z_splitList(s['門市可用結案類型']),
     聯絡結果: Z_CONTACT_RESULTS,
     照片上限: Number(s['照片上限'] || 3),
+    廠商照片上限: Number(s['廠商照片上限'] || 8),
     查詢頁對外開放: open,
     查詢頁網址: open ? String(s['查詢頁網址'] || '') : ''
   };
@@ -289,7 +290,8 @@ var Z_API_HANDLERS = {
     if (ctx.perms.indexOf('看廠商細節') >= 0) {
       out.vendor = Z_rowsFor(store, '廠商紀錄', id).map(function (r) {
         return { 第幾輪: Number(r['第幾輪']), 類型: String(r['類型']), 廠商: String(r['廠商'] || ''),
-          內容: String(r['內容'] || ''), 人員代碼: String(r['人員代碼'] || ''), 時間: Z_iso(r['時間']) };
+          內容: String(r['內容'] || ''), 人員代碼: String(r['人員代碼'] || ''), 時間: Z_iso(r['時間']),
+          照片: Z_parseJson(r['照片'], []) };
       });
     }
     return out;
@@ -321,9 +323,14 @@ var Z_API_HANDLERS = {
     var id = String(ctx.req.fileId || '');
     if (id === '') throw Z_err('invalid', '缺少照片編號');
     // 只能看自己看得到的案件裡的照片
-    var ok = ctx.env.store.allCases().some(function (c) {
+    var store = ctx.env.store;
+    var ok = store.allCases().some(function (c) {
       return Z_canSee(ctx, c) && Z_parseJson(c.照片連結, []).indexOf(id) >= 0;
     });
+    // 廠商紀錄的照片：只有看得到廠商細節的人
+    if (!ok && ctx.perms.indexOf('看廠商細節') >= 0) {
+      ok = store.table('廠商紀錄').some(function (r) { return Z_parseJson(r['照片'], []).indexOf(id) >= 0; });
+    }
     if (!ok) throw Z_err('forbidden', '看不到這張照片');
     return ctx.env.files.read(id);
   },

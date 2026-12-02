@@ -17,7 +17,9 @@ var Z_CLOSED = '結案';
 var Z_CONTACT_STATES = ['待聯絡客人', '聯絡中'];
 var Z_EDITABLE_FIELDS = ['客人姓名', '電話', 'Line', '詢問商品', '詢問內容'];
 var Z_REQUIRED_FIELDS = ['客人姓名', '電話', '詢問內容'];
-var Z_PHOTO_ACTIONS = ['建檔', '補件完成', '轉回店長', '答覆', '退回補件'];
+var Z_PHOTO_ACTIONS = ['建檔', '補件完成', '轉回店長', '答覆', '退回補件', '待問廠商', '已問廠商', '記錄廠商回覆'];
+/** 照片只存在廠商紀錄（門市看不到），不加進案件照片 */
+var Z_VENDOR_ACTIONS = ['待問廠商', '已問廠商', '記錄廠商回覆'];
 
 function Z_splitList(s) {
   return String(s === undefined || s === null ? '' : s).split(/[,，、]/)
@@ -146,7 +148,8 @@ function Z_doAction(store, req) {
     // 照片
     var photos = Z_cleanList(data.照片);
     if (photos.length && Z_PHOTO_ACTIONS.indexOf(action) < 0) throw new Error('「' + action + '」不能附照片');
-    var maxPhotos = Number(settings['照片上限'] || 3);
+    var isVendor = Z_VENDOR_ACTIONS.indexOf(action) >= 0;
+    var maxPhotos = Number((isVendor ? settings['廠商照片上限'] : settings['照片上限']) || (isVendor ? 8 : 3));
     if (photos.length > maxPhotos) throw new Error('照片最多 ' + maxPhotos + ' 張');
 
     var before = isCreate ? '' : String(c.目前狀態);
@@ -192,7 +195,8 @@ function Z_doAction(store, req) {
         writes.push(['廠商紀錄', {
           單號: c.單號, 第幾輪: round,
           類型: { '待問廠商': '待問', '已問廠商': '已問', '記錄廠商回覆': '回覆' }[action],
-          廠商: data.廠商 || '', 內容: data.內容 || '', 人員代碼: actor.人員代碼, 時間: now
+          廠商: data.廠商 || '', 內容: data.內容 || '', 人員代碼: actor.人員代碼, 時間: now,
+          照片: photos.length ? JSON.stringify(photos) : ''
         }]);
         log.內部說明 = '（廠商紀錄，僅後台可見）';
         break;
@@ -251,7 +255,7 @@ function Z_doAction(store, req) {
     }
 
     // 補件、追問可附加新照片（保留舊照片）
-    if (!isCreate && photos.length) {
+    if (!isCreate && photos.length && !isVendor) {
       c.照片連結 = JSON.stringify(Z_parseJson(c.照片連結, []).concat(photos));
       log.附加照片連結 = JSON.stringify(photos);
     }
