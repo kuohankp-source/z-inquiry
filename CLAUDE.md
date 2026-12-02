@@ -15,7 +15,7 @@
 ## 帳號
 - clasp、Apps Script、試算表、照片資料夾：老闆的 Gemini AI Pro 帳號。
 - GitHub：kuohankp-source。
-- Antigravity CLI（agy）：同樣用 Gemini AI Pro 帳號登入。
+- Antigravity CLI（agy）：目前登的是 Gemini AI Pro 帳號，**暫停使用**（見下方「派工」）。
 
 ## 資料夾結構
 - `規格/`：規格書與各模組說明
@@ -26,6 +26,12 @@
 - `tests/`：流程測試腳本
 
 ## 派工（Claude Code → Antigravity）
+> **暫停派工（老闆決定，2026-12-03）**：Google 近期有 Antigravity 相關的帳號停權事件，而 agy 登的帳號同時放著 Apps Script、試算表、照片資料夾。
+> - 先不要派工給 Antigravity，工作由 Claude 直接做。
+> - 之後真的要用，先請老闆讓 agy **改登另一個不放任何店內資料的 Google 帳號**，確認後才能派工。
+> - 只能用官方原版 `agy` 指令、由 agy 自己登入；不可把它的登入權杖給別的程式用，不可透過代理程式或改裝版。
+> - 已完成的派工：T000～T003（2026-12-02），系統運作本身不依賴 Gemini。
+
 1. 把任務寫成 `任務/T###_名稱.md`：目標、要讀的規格段落、可以改的檔案、不能改的檔案、驗收標準、回報要寫什麼。
 2. 執行：`agy -p "讀 任務/T###_名稱.md 並照做，完成後把結果寫進 回報/T###.md" --output-format json --print-timeout 600s`
 3. 讀回報、檢查改動（git diff），不合格就再派一次附上原因；兩次仍不合格就停下來告訴老闆。
