@@ -334,7 +334,7 @@ function Z_timeCtx(store, storeCode, hmap) {
   };
 }
 
-/** 對外狀態文字（查詢頁用，文字放系統設定） */
-function Z_publicStatus(state, settings) {
-  return settings['對外狀態_' + state] || '處理中';
+/** 對外狀態文字（查詢頁用，文字放系統設定）；可依單據類型個別設定「對外狀態_F_狀態」 */
+function Z_publicStatus(state, settings, type) {
+  return (type && settings['對外狀態_' + type + '_' + state]) || settings['對外狀態_' + state] || '處理中';
 }

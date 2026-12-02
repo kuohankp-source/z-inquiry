@@ -1644,6 +1644,14 @@
     return (state.user && state.user.storeName) || storeNameOf(c['店別']) || '';
   }
 
+  /** 客人查詢網址（規格 4.3）：查詢頁對外開放，或測試單才給 */
+  function trackUrl(c) {
+    const base = String(state.options['查詢頁網址'] || '').trim();
+    if (!base || !c || !c['單號']) return '';
+    if (!state.options['查詢頁對外開放'] && !c['是否測試單']) return '';
+    return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'id=' + encodeURIComponent(c['單號']);
+  }
+
   function buildConfirmText(c) {
     const shop = state.options['店家名稱'] || '真田騎士用品';
     const ending = state.options['確認訊息結尾'] || '我們會盡快為您確認，有結果會立即通知您，謝謝！';
@@ -1655,6 +1663,8 @@
     ];
     if (c['詢問商品']) lines.push(`商品：${c['詢問商品']}`);
     if (c['詢問內容']) lines.push(`內容：${c['詢問內容']}`);
+    const url = trackUrl(c);
+    if (url) lines.push('', '隨時查詢處理進度（輸入您留的手機號碼）：', url, '');
     lines.push(ending);
     return lines.join('\n');
   }
@@ -1663,7 +1673,8 @@
     const opts = Array.isArray(c['本輪選項']) ? c['本輪選項'] : [];
     let text = c['最新給客人的訊息'] || '';
     if (opts.length) text += '\n\n請回覆您的選擇：\n' + opts.map((o, i) => `${i + 1}. ${o}`).join('\n');
-    return text + `\n\n（單號：${c['單號']}）`;
+    const url = trackUrl(c);
+    return text + `\n\n（單號：${c['單號']}）` + (url ? `\n查詢進度：${url}` : '');
   }
 
   function buildVendorText(c, v) {
@@ -2912,7 +2923,7 @@
             tplNotice,
             // 確認訊息用（規格 4.0b）
             shareCase: { '單號': actRes.id, '店別': (state.user && state.user.store) || pickedStore, '客人姓名': name,
-              '詢問商品': product, '詢問內容': content, 'Line': line }
+              '詢問商品': product, '詢問內容': content, 'Line': line, '是否測試單': isTest }
           };
           if (viewDraft) { await viewDraft.done(); viewDraft = null; }
           renderNewSuccessView();
@@ -2933,8 +2944,8 @@
     state.currentCaseId = info.id;
     updateChrome();
 
-    const showQueryUrl = Boolean(state.options['查詢頁對外開放']) && Boolean(state.options['查詢頁網址']);
-    const queryUrl = state.options['查詢頁網址'] || '';
+    const queryUrl = trackUrl(info.shareCase);
+    const showQueryUrl = Boolean(queryUrl);
 
     elMain.innerHTML = `
       <div class="narrow-container">
@@ -3302,6 +3313,7 @@
         <div class="action-bar">
           <button type="button" id="share-confirm-detail" class="btn btn-outline btn-lg">傳確認訊息</button>
           ${c['最新給客人的訊息'] ? '<button type="button" id="share-reply" class="btn btn-primary btn-lg">傳店長的回覆</button>' : ''}
+          ${trackUrl(c) ? '<button type="button" id="copy-track-url" class="btn btn-outline btn-lg">複製客人查詢網址</button>' : ''}
         </div>
       </div>` : '';
 
@@ -3478,6 +3490,13 @@
     if (shareConfirmDetail) shareConfirmDetail.addEventListener('click', () => openShareModal({
       title: '傳確認訊息給客人', text: buildConfirmText(c), showLineName: true, lineName: c['Line']
     }));
+    const copyTrack = document.getElementById('copy-track-url');
+    if (copyTrack) copyTrack.addEventListener('click', async () => {
+      if (await copyText(trackUrl(c))) {
+        copyTrack.textContent = '已複製';
+        setTimeout(() => { copyTrack.textContent = '複製客人查詢網址'; }, 1500);
+      }
+    });
     const shareReply = document.getElementById('share-reply');
     if (shareReply) shareReply.addEventListener('click', () => openShareModal({
       title: '傳店長的回覆給客人', text: buildReplyText(c), photoIds: replyPhotoIds(data),

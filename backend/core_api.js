@@ -10,7 +10,7 @@
  *   env.now        ：Date（可省略）
  */
 
-var Z_API_PUBLIC = ['device', 'login'];
+var Z_API_PUBLIC = ['device', 'login', 'track', 'track_act'];
 
 function Z_api(req, env) {
   var action = String(req && req.action || '');
@@ -143,7 +143,8 @@ function Z_frontOptions(s) {
     店家名稱: String(s['店家名稱'] || '真田騎士用品'),
     確認訊息結尾: String(s['確認訊息結尾'] || '我們會盡快為您確認，有結果會立即通知您，謝謝！'),
     查詢頁對外開放: open,
-    查詢頁網址: open ? String(s['查詢頁網址'] || '') : ''
+    // 測試單在未開放時也要附網址，所以網址一律給；前台依「開放或測試單」決定要不要用
+    查詢頁網址: String(s['查詢頁網址'] || '')
   };
 }
 
@@ -193,6 +194,10 @@ function Z_templatePerm(category) {
 }
 
 var Z_API_HANDLERS = {
+  // 客人查詢頁（規格 4.3，實作在 core_track.js）
+  track: function (ctx) { return Z_track(ctx); },
+  track_act: function (ctx) { return Z_trackAct(ctx); },
+
   device: function (ctx) {
     return { device: Z_withFreshDevices(ctx, function (devices) {
       return Z_findDevice(devices, ctx.req.deviceToken, ctx.env.store.table('店別'));
