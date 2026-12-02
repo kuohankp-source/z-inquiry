@@ -684,6 +684,23 @@
 
   let db = createInitialState();
 
+  /** 模擬一張已封存的舊單（結案超過 60 天）：查詢勾「包含已結案與舊案」才找得到，打開唯讀 */
+  function addArchivedSample(state) {
+    const base = state.cases.find((c) => c['單號'] === 'QS26120101');
+    if (!base) return;
+    const old = JSON.parse(JSON.stringify(base));
+    old['單號'] = 'QS26090301';
+    old['客人姓名'] = '林志豪';
+    old['電話'] = '0933221100';
+    old['詢問商品'] = 'SHOEI GT-Air 3 內襯';
+    old['建檔時間'] = offsetISO(-60 * 24 * 91);
+    old['結案時間'] = offsetISO(-60 * 24 * 88);
+    old['_archived'] = true;
+    (old.history || []).forEach((h) => { h['時間'] = offsetISO(-60 * 24 * 90); });
+    state.cases.push(old);
+  }
+  addArchivedSample(db);
+
   function clone(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
@@ -697,6 +714,7 @@
       '電話': c['電話'],
       '詢問商品': c['詢問商品'] || '',
       '目前狀態': c['目前狀態'],
+      ...(c['_archived'] ? { '已封存': true } : {}),
       '目前第幾輪': c['目前第幾輪'],
       '到期時間': c['到期時間'] || '',
       '下次聯絡時間': c['下次聯絡時間'] || '',
@@ -1054,7 +1072,7 @@
         const matched = db.cases
           .filter((c) => {
             if (!isMgr(auth.user) && c['店別'] !== auth.user.store) return false;
-            if (!includeClosed && c['目前狀態'] === '結案') return false;
+            if (!includeClosed && (c['目前狀態'] === '結案' || c['_archived'])) return false;
             if (!q) return true;
             const hay = [
               c['單號'],
@@ -1089,14 +1107,14 @@
           history: clone(found.history || []),
           contacts: clone(found.contacts || []),
           responses: clone(found.responses || []),
-          actions: computeActions(found, auth.user)
+          actions: found['_archived'] ? [] : computeActions(found, auth.user)
         };
         if (!isMgr(auth.user) && found['店別'] !== auth.user.store) {
           return { ok: false, error: 'forbidden', message: '只能看本店案件' };
         }
         if (found['結案類型'] === '轉客訂單') detailRes.orderDraft = buildOrderDraft(found);
         if ((auth.user.perms || []).includes('看廠商細節')) detailRes.vendor = clone(found.vendor || []);
-        detailRes.editable = editRules(found, auth.user);
+        detailRes.editable = found['_archived'] ? { history: [], vendor: [], photos: false } : editRules(found, auth.user);
         // 舊版本只給後台；門市只看到「已修改」次數與最新內容
         detailRes.history.forEach((h) => {
           h['已修改'] = (h['修改紀錄'] || []).length;
@@ -1627,6 +1645,7 @@
     },
     reset: function () {
       db = createInitialState();
+      addArchivedSample(db);
     }
   };
 })(window);

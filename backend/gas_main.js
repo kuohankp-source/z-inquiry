@@ -5,11 +5,12 @@
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Z專案')
     .addItem('清除快取（改完設定後按）', 'Z_clearCache')
-    .addItem('立刻檢查一次排程', 'Z_hourlyTick')
+    .addItem('立刻檢查一次通知排程', 'Z_hourlyTick')
     .addItem('自我檢查（跑一張測試單後自動刪除）', 'Z_selfTest')
     .addSeparator()
     .addItem('初始化／補齊工作表', 'setupZ')
-    .addItem('安裝每小時排程', 'Z_installTriggers')
+    .addItem('安裝排程（每小時通知＋每週封存）', 'Z_installTriggers')
+    .addItem('立刻執行一次封存', 'Z_archiveNow')
     .addToUi();
 }
 
@@ -184,13 +185,56 @@ function Z_sendDiscord(url, text) {
   return true;
 }
 
-/** 安裝（或重裝）每小時排程；只保留 1 個，省額度 */
+/** 安裝（或重裝）排程：每小時通知、每週封存各 1 個，省額度 */
 function Z_installTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'Z_hourlyTick') ScriptApp.deleteTrigger(t);
+    var fn = t.getHandlerFunction();
+    if (fn === 'Z_hourlyTick' || fn === 'Z_weeklyArchive') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('Z_hourlyTick').timeBased().everyHours(1).create();
-  return '已安裝每小時排程（Google 會在每小時的固定某分鐘執行）';
+  Z_clearCache();
+  var sch = Z_archiveSchedule(Z_sheetStore().settings());
+  var days = [ScriptApp.WeekDay.SUNDAY, ScriptApp.WeekDay.MONDAY, ScriptApp.WeekDay.TUESDAY, ScriptApp.WeekDay.WEDNESDAY,
+    ScriptApp.WeekDay.THURSDAY, ScriptApp.WeekDay.FRIDAY, ScriptApp.WeekDay.SATURDAY];
+  ScriptApp.newTrigger('Z_weeklyArchive').timeBased().onWeekDay(days[sch.星期]).atHour(sch.整點).create();
+  var msg = '已安裝排程：\n・通知：每小時一次（Google 會在每小時的固定某分鐘執行）\n' +
+    '・封存：每週' + Z_WEEKDAYS[sch.星期] + ' ' + sch.整點 + ' 點左右';
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert('排程已安裝', msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) { /* 編輯器執行時沒有畫面 */ }
+  return msg;
+}
+
+/** 每週封存（觸發器呼叫） */
+function Z_weeklyArchive() {
+  return Z_archiveAndLog(new Date());
+}
+
+function Z_archiveAndLog(now) {
+  var store = Z_sheetStore();
+  var r = Z_runArchive(store, now, false);
+  var detail = Object.keys(r.明細).map(function (k) { return k + ' ' + r.明細[k] + ' 列'; }).join('、');
+  var note = r.件數 ? '封存 ' + r.件數 + ' 張：' + detail : '沒有要封存的單';
+  store.append('排程紀錄', { 排程: '封存', 日期: Z_ymd(now), 小時: Z_hourOf(now), 實際發送時間: now, 件數: r.件數, 備註: note });
+  Logger.log(note);
+  return note;
+}
+
+/** 選單：先告訴老闆會搬幾張，按「是」才搬 */
+function Z_archiveNow() {
+  var ui = SpreadsheetApp.getUi();
+  var now = new Date();
+  var store = Z_sheetStore();
+  var days = Number(store.settings()['封存天數'] || 60);
+  var preview = Z_runArchive(store, now, true);
+  if (!preview.件數) {
+    ui.alert('封存', '目前沒有結案超過 ' + days + ' 天的單，不用封存。', ui.ButtonSet.OK);
+    return;
+  }
+  var list = preview.單號.slice(0, 20).join('、') + (preview.件數 > 20 ? '…' : '');
+  var ans = ui.alert('封存', '有 ' + preview.件數 + ' 張結案超過 ' + days + ' 天的單會移到封存表：\n' + list +
+    '\n\n封存後只能查看、不能重開或修改。要現在執行嗎？', ui.ButtonSet.YES_NO);
+  if (ans !== ui.Button.YES) return;
+  ui.alert('封存完成', Z_archiveAndLog(now), ui.ButtonSet.OK);
 }
 
 /** 改流程表某個動作（單據類型 Q）的條件欄 */

@@ -369,6 +369,76 @@ module.exports = function (Z) {
     call(env, { action: 'act', session: boss, id: a, 動作: '記錄聯絡', 資料: { 管道: 'Line', 結果: '已傳送' } });
   });
 
+  // ───── 封存（規格 5） ─────
+  function closedCase(env, s, boss) {
+    const id = create(env, s).id;
+    call(env, { action: 'act', session: boss, id, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: '您好' } });
+    call(env, { action: 'act', session: s, id, 動作: '記錄聯絡', 資料: { 管道: 'Line', 結果: '已傳送' } });
+    call(env, { action: 'act', session: s, id, 動作: '結案', 資料: { 結案類型: '已答覆' } });
+    return id;
+  }
+  const setClosedAt = (env, id, t) => { env.store.tables['案件'].find(c => c.單號 === id).結案時間 = t; };
+
+  test('封存：只挑結案超過封存天數的單；結案時間空白用進入狀態時間', () => {
+    const { env, s, boss } = setup();
+    const old = closedCase(env, s, boss), recent = closedCase(env, s, boss), open = create(env, s).id;
+    const blank = closedCase(env, s, boss);
+    setClosedAt(env, old, tw('2026-10-07 11:00'));     // 61 天前
+    setClosedAt(env, recent, tw('2026-10-09 13:00'));  // 59 天前
+    const b = env.store.tables['案件'].find(c => c.單號 === blank);
+    b.結案時間 = ''; b.進入目前狀態時間 = tw('2026-09-01 10:00');
+    const picked = Z.Z_archivePick(env.store.table('案件'), now, env.store.settings());
+    eq(JSON.stringify(picked.sort()), JSON.stringify([old, blank].sort()));
+    assert.ok(picked.indexOf(open) < 0 && picked.indexOf(recent) < 0);
+  });
+  test('封存：連同明細搬到封存表；重跑不重複；新單號不撞到封存的單', () => {
+    const { env, s, boss } = setup();
+    const id = closedCase(env, s, boss), keep = create(env, s).id;
+    setClosedAt(env, id, tw('2026-09-01 11:00'));
+    const T = env.store.tables;
+    const histN = T['處理紀錄'].filter(r => r.單號 === id).length;
+    const r = Z.Z_runArchive(env.store, now, false);
+    eq(r.件數, 1); eq(r.明細['處理紀錄'], histN); eq(r.明細['聯絡客人紀錄'], 1);
+    Z.Z_ARCHIVE_TABLES.forEach(n => assert.ok(T[n].every(x => x.單號 !== id), n + ' 原表已移除'));
+    eq(T['封存_處理紀錄'].filter(x => x.單號 === id).length, histN);
+    assert.ok(T['案件'].some(c => c.單號 === keep), '運作中的單不動');
+    eq(Z.Z_runArchive(env.store, now, false).件數, 0, '第二次沒東西可搬');
+    eq(T['封存_案件'].filter(x => x.單號 === id).length, 1);
+    assert.ok(env.store.caseIdsWithPrefix(id.slice(0, 8)).indexOf(id) >= 0, '取號會看封存表');
+  });
+  test('封存：試跑只回件數不搬', () => {
+    const { env, s, boss } = setup();
+    const id = closedCase(env, s, boss);
+    setClosedAt(env, id, tw('2026-09-01 11:00'));
+    eq(Z.Z_runArchive(env.store, now, true).件數, 1);
+    assert.ok(env.store.tables['案件'].some(c => c.單號 === id));
+  });
+  test('封存的單：查詢勾舊案找得到、打開唯讀、照片看得到、不能重開或修改', () => {
+    const { env, s, boss } = setup();
+    const id = closedCase(env, s, boss);
+    setClosedAt(env, id, tw('2026-09-01 11:00'));
+    Z.Z_runArchive(env.store, now, false);
+    eq(call(env, { action: 'search', session: s, q: id }).results.length, 0, '預設不找舊案');
+    const hit = call(env, { action: 'search', session: s, q: id, includeClosed: true }).results;
+    eq(hit.length, 1); eq(hit[0].已封存, true);
+    const d = call(env, { action: 'case', session: s, id });
+    eq(d.case.已封存, true); eq(d.actions.length, 0);
+    eq(d.editable.photos, false); eq(d.editable.history.length, 0);
+    assert.ok(d.history.length >= 3, '處理紀錄從封存表讀');
+    eq(d.contacts.length, 1);
+    eq(call(env, { action: 'photo', session: s, fileId: d.case.照片[0] }).mimeType, 'image/jpeg');
+    fails(env, { action: 'act', session: s, id, 動作: '轉回店長', 資料: { 內部說明: '客人追問' } }, 'invalid');
+    fails(env, { action: 'edit', session: s, id, 目標: '照片', 序號: 0, 資料: { 加: [] } }, 'invalid');
+    const sD = loginAs(env, 'tok-D', 'A01', '1234').session;
+    fails(env, { action: 'case', session: sD, id }, 'forbidden');
+    eq(call(env, { action: 'case', session: boss, id }).vendor.length, 0);
+  });
+  test('封存排程設定：星期、整點；看不懂就用週一 4 點', () => {
+    const f = (w, h) => { const r = Z.Z_archiveSchedule({ 封存_星期: w, 封存_整點: h }); return r.星期 + '/' + r.整點; };
+    eq(f('一', '4'), '1/4'); eq(f('週日', '3'), '0/3'); eq(f('星期六', '23'), '6/23'); eq(f('天', '0'), '0/0');
+    eq(f('', ''), '1/4'); eq(f('八', '25'), '1/4'); eq(f('三', '4.5'), '3/4');
+  });
+
   test('API 待辦排序：逾時優先', () => {
     const { env, s, boss } = setup();
     const a = create(env, s).id, b = create(env, s).id;

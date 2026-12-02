@@ -1270,6 +1270,7 @@
           <div class="case-badges">
             ${overdue ? '<span class="badge badge-overdue">逾時</span>' : ''}
             ${isTest ? '<span class="badge badge-test">測試單</span>' : ''}
+            ${item['已封存'] ? '<span class="badge badge-status-default">已封存</span>' : ''}
             ${isManager() ? `<span class="badge badge-store">${escapeHtml(storeNameOf(item['店別']))}</span>` : ''}
             <span class="badge ${statusBadgeClass(status)}">${escapeHtml(status)}</span>
             <span class="badge badge-status-default">第 ${escapeHtml(item['目前第幾輪'] || 1)} 輪</span>
@@ -3338,6 +3339,8 @@
           <button type="button" id="case-refresh-btn" class="btn btn-outline btn-sm">重新整理</button>
         </div>
 
+        ${c['已封存'] ? `<div class="card archived-note">這張單已封存（結案超過 ${escapeHtml(String(state.options && state.options['封存天數'] || 60))} 天），只能查看，不能重開或修改。客人若再詢問，請建一張新單。</div>` : ''}
+
         <!-- 基本資料 -->
         <div class="card ${overdue ? 'is-overdue' : ''}" style="${overdue ? 'border-color:var(--danger-border);' : ''}">
           <div class="case-card-top" style="margin-bottom:14px;">
@@ -3345,6 +3348,7 @@
             <div class="case-badges">
               ${overdue ? '<span class="badge badge-overdue">逾時</span>' : ''}
               ${isTest ? '<span class="badge badge-test">測試單</span>' : ''}
+              ${c['已封存'] ? '<span class="badge badge-status-default">已封存</span>' : ''}
               <span class="badge ${statusBadgeClass(status)}" style="font-size:14px; padding:4px 12px;">${escapeHtml(status)}</span>
               <span class="badge badge-status-default">第 ${escapeHtml(c['目前第幾輪'] || 1)} 輪</span>
             </div>
@@ -4206,7 +4210,7 @@
           <div style="margin-top:12px;">
             <label class="checkbox-row">
               <input type="checkbox" id="search-include-closed" ${state.searchIncludeClosed ? 'checked' : ''} />
-              <span>包含已結案</span>
+              <span>包含已結案與舊案</span>
             </label>
           </div>
           <div id="search-error" class="form-error hidden"></div>

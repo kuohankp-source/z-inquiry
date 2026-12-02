@@ -139,6 +139,7 @@ function Z_frontOptions(s) {
     聯絡結果: Z_CONTACT_RESULTS,
     照片上限: Number(s['照片上限'] || 3),
     廠商照片上限: Number(s['廠商照片上限'] || 8),
+    封存天數: Number(s['封存天數'] || 60),
     店家名稱: String(s['店家名稱'] || '真田騎士用品'),
     確認訊息結尾: String(s['確認訊息結尾'] || '我們會盡快為您確認，有結果會立即通知您，謝謝！'),
     查詢頁對外開放: open,
@@ -249,7 +250,14 @@ var Z_API_HANDLERS = {
   search: function (ctx) {
     var q = String(ctx.req.q || '').trim().toLowerCase();
     var digits = q.replace(/[^\d]/g, '');
-    var list = (ctx.req.includeClosed ? ctx.env.store.allCases() : ctx.env.store.openCases())
+    var store = ctx.env.store;
+    var pool = ctx.req.includeClosed ? store.allCases() : store.openCases();
+    if (ctx.req.includeClosed) {
+      pool = pool.concat(store.table(Z_ARCHIVE_PREFIX + '案件').map(function (c) {
+        return Object.assign({ _archived: true }, c);
+      }));
+    }
+    var list = pool
       .filter(function (c) { return Z_canSee(ctx, c); })
       .filter(function (c) {
         if (q === '') return true;
@@ -258,7 +266,11 @@ var Z_API_HANDLERS = {
         return (String(c.客人姓名 || '') + ' ' + String(c.詢問商品 || '') + ' ' + String(c.詢問內容 || ''))
           .toLowerCase().indexOf(q) >= 0;
       })
-      .map(function (c) { return Z_caseSummary(c, ctx.now); })
+      .map(function (c) {
+        var sm = Z_caseSummary(c, ctx.now);
+        if (c._archived) sm.已封存 = true;
+        return sm;
+      })
       .sort(function (a, b) { return a.建檔時間 < b.建檔時間 ? 1 : a.建檔時間 > b.建檔時間 ? -1 : 0; })
       .slice(0, 50);
     return { results: list };
@@ -267,8 +279,15 @@ var Z_API_HANDLERS = {
   'case': function (ctx) {
     var store = ctx.env.store, id = String(ctx.req.id || '');
     var c = store.getCase(id);
+    var archived = false;
+    if (!c) {
+      c = Z_getArchivedCase(store, id);
+      archived = Boolean(c);
+    }
     Z_mustSee(ctx, c);
+    var T = function (name) { return archived ? Z_ARCHIVE_PREFIX + name : name; };
     var detail = Z_caseSummary(c, ctx.now);
+    if (archived) detail.已封存 = true;
     detail.Line = String(c.Line || '');
     detail.詢問內容 = String(c.詢問內容 || '');
     detail.照片 = Z_parseJson(c.照片連結, []);
@@ -280,8 +299,8 @@ var Z_API_HANDLERS = {
     var backOffice = ctx.perms.indexOf('看三店案件') >= 0;
     var removed = Z_parseJson(c.已移除照片, []);
     if (backOffice) detail.已移除照片 = removed;
-    var histRows = Z_rowsFor(store, '處理紀錄', id);
-    var vendorRows = Z_rowsFor(store, '廠商紀錄', id);
+    var histRows = Z_rowsFor(store, T('處理紀錄'), id);
+    var vendorRows = Z_rowsFor(store, T('廠商紀錄'), id);
     var out = {
       case: detail,
       history: histRows.map(function (r) {
@@ -294,16 +313,17 @@ var Z_API_HANDLERS = {
         if (backOffice && versions.length) h.修改紀錄 = versions;
         return h;
       }),
-      contacts: Z_rowsFor(store, '聯絡客人紀錄', id).map(function (r) {
+      contacts: Z_rowsFor(store, T('聯絡客人紀錄'), id).map(function (r) {
         return { 第幾輪: Number(r['第幾輪']), 管道: String(r['管道']), 結果: String(r['結果']),
           備註: String(r['備註'] || ''), 人員代碼: String(r['人員代碼'] || ''), 時間: Z_iso(r['時間']) };
       }),
-      responses: Z_rowsFor(store, '客人回應', id).map(function (r) {
+      responses: Z_rowsFor(store, T('客人回應'), id).map(function (r) {
         return { 第幾輪: Number(r['第幾輪']), 類型: String(r['類型']), 選擇的選項: String(r['選擇的選項'] || ''),
           意見: String(r['意見'] || ''), 時間: Z_iso(r['時間']) };
       }),
-      actions: Z_allowedActions(c, ctx),
-      editable: Z_editRules(c, histRows, vendorRows, store, ctx.perms),
+      // 封存的單唯讀：不能重開、不能修改
+      actions: archived ? [] : Z_allowedActions(c, ctx),
+      editable: archived ? { history: [], vendor: [], photos: false } : Z_editRules(c, histRows, vendorRows, store, ctx.perms),
       options: Z_frontOptions(ctx.settings)
     };
     if (detail.結案類型 === '轉客訂單') out.orderDraft = Z_orderDraft(c, out.responses, store.table('店別'));
@@ -362,18 +382,22 @@ var Z_API_HANDLERS = {
     // 只能看自己看得到的案件裡的照片
     var store = ctx.env.store;
     var backOffice = ctx.perms.indexOf('看三店案件') >= 0;
-    var ok = store.allCases().some(function (c) {
+    var caseHas = function (c) {
       if (!Z_canSee(ctx, c)) return false;
       if (Z_parseJson(c.照片連結, []).indexOf(id) >= 0) return true;
       return backOffice && Z_parseJson(c.已移除照片, []).indexOf(id) >= 0;
-    });
+    };
+    var vendorHas = function (r) {
+      if (Z_parseJson(r['照片'], []).indexOf(id) >= 0) return true;
+      return Z_parseJson(r['修改紀錄'], []).some(function (ver) { return ((ver.舊 || {}).照片 || []).indexOf(id) >= 0; });
+    };
+    var canVendor = ctx.perms.indexOf('看廠商細節') >= 0;
+    var ok = store.allCases().some(caseHas);
     // 廠商紀錄的照片：只有看得到廠商細節的人
-    if (!ok && ctx.perms.indexOf('看廠商細節') >= 0) {
-      ok = store.table('廠商紀錄').some(function (r) {
-        if (Z_parseJson(r['照片'], []).indexOf(id) >= 0) return true;
-        return Z_parseJson(r['修改紀錄'], []).some(function (ver) { return ((ver.舊 || {}).照片 || []).indexOf(id) >= 0; });
-      });
-    }
+    if (!ok && canVendor) ok = store.table('廠商紀錄').some(vendorHas);
+    // 找不到再看封存表（舊案才會走到這裡）
+    if (!ok) ok = store.table(Z_ARCHIVE_PREFIX + '案件').some(caseHas);
+    if (!ok && canVendor) ok = store.table(Z_ARCHIVE_PREFIX + '廠商紀錄').some(vendorHas);
     if (!ok) throw Z_err('forbidden', '看不到這張照片');
     return ctx.env.files.read(id);
   },

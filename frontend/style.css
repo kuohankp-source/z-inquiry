@@ -1425,3 +1425,6 @@ body.pe-open { overflow: hidden; }
   margin: 8px 0; padding: 10px 14px; border-radius: 10px; background: var(--success-soft); border: 1px solid var(--success-border);
   color: var(--success); font-weight: 700; }
 .share-footer { flex-wrap: wrap; }
+
+/* 封存的單（唯讀） */
+.archived-note { background: var(--surface-2, #f3f4f6); border-color: var(--border, #d1d5db); color: var(--text-muted, #4b5563); font-weight: 700; margin-bottom: 14px; }

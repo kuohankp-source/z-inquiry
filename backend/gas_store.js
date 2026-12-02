@@ -106,6 +106,51 @@ function Z_withScriptLock(fn) {
   }
 }
 
+/**
+ * 把這些單號在 5 張表的列搬到「封存_表名」（規格 5 封存）。呼叫端要先拿到鎖。
+ * 每張表：先寫進封存表，再把原表剩下的列一次寫回（整理掉空白列）。
+ * 中途失敗下次重跑：封存表已經有的單號不再重複寫入。
+ * 回傳每張表搬了幾列。
+ */
+function Z_archiveMove(ids) {
+  var set = {};
+  ids.forEach(function (id) { set[String(id).trim()] = true; });
+  var moved = {};
+  Z_ARCHIVE_TABLES.forEach(function (name) {
+    var sh = Z_sheet(name), w = Z_SCHEMA[name].length, last = sh.getLastRow();
+    moved[name] = 0;
+    if (last < 2) return;
+    var vals = sh.getRange(2, 1, last - 1, w).getValues();
+    var move = [], keep = [];
+    vals.forEach(function (r) {
+      if (set[String(r[0]).trim()]) move.push(r);
+      else if (Z_rowHasData(r)) keep.push(r);
+    });
+    if (!move.length) return;
+
+    var ar = Z_sheet(Z_ARCHIVE_PREFIX + name);
+    var aLast = ar.getLastRow();
+    var already = {};
+    if (aLast >= 2) ar.getRange(2, 1, aLast - 1, 1).getValues().forEach(function (r) { already[String(r[0]).trim()] = true; });
+    var add = move.filter(function (r) { return !already[String(r[0]).trim()]; });
+    if (add.length) {
+      var need = aLast + add.length;
+      if (need > ar.getMaxRows()) {
+        var oldMax = ar.getMaxRows();
+        ar.insertRowsAfter(oldMax, need - oldMax + Z_GROW_ROWS);
+        Z_applyTextFormats(ar, Z_ARCHIVE_PREFIX + name, oldMax + 1);
+      }
+      ar.getRange(aLast + 1, 1, add.length, w).setValues(add);
+    }
+    SpreadsheetApp.flush(); // 確定封存表寫好了，才動原表
+
+    sh.getRange(2, 1, last - 1, w).clearContent();
+    if (keep.length) sh.getRange(2, 1, keep.length, w).setValues(keep);
+    moved[name] = move.length;
+  });
+  return moved;
+}
+
 function Z_sheetStore() {
   return {
     withLock: Z_withScriptLock,
@@ -128,11 +173,19 @@ function Z_sheetStore() {
       return o;
     },
     caseIdsWithPrefix: function (prefix) {
-      // 搜尋整個單號欄（就算有人手動排序過也不會漏看）
-      return Z_sheet('案件').getRange('A:A').createTextFinder(prefix).findAll()
-        .map(function (r) { return String(r.getValue()); })
-        .filter(function (id) { return id.indexOf(prefix) === 0; });
+      // 搜尋整個單號欄（就算有人手動排序過也不會漏看）；封存表也看，避免撞號
+      var ids = [];
+      ['案件', Z_ARCHIVE_PREFIX + '案件'].forEach(function (name) {
+        var sh = Z_ss().getSheetByName(name);
+        if (!sh) return;
+        sh.getRange('A:A').createTextFinder(prefix).findAll().forEach(function (r) {
+          var id = String(r.getValue());
+          if (id.indexOf(prefix) === 0) ids.push(id);
+        });
+      });
+      return ids;
     },
+    archiveCases: Z_archiveMove,
     insertCase: function (obj) { Z_appendObj('案件', obj); },
     updateCase: function (obj) {
       if (!obj._row) throw new Error('更新案件缺少列號');
