@@ -22,6 +22,11 @@ module.exports = function (Z) {
     fails(env, { action: 'device', deviceToken: '' }, 'device_invalid');
     fails(env, { action: 'device', deviceToken: 'tok-off' }, 'device_invalid');
   });
+  test('API 裝置碼帶引號（店面知識系統用 JSON 存）也認得', () => {
+    const env = memoryEnv(Z, { now });
+    eq(call(env, { action: 'device', deviceToken: '"tok-S"' }).device.storeName, '中友');
+    eq(loginAs(env, '"tok-S"', 'A01', '1234').user.store, 'S');
+  });
   test('API 登入：門市成功，店別由裝置決定；數字密碼可比對', () => {
     const env = memoryEnv(Z, { now });
     const r = loginAs(env, 'tok-D', 'a01', '1234');

@@ -148,6 +148,11 @@
     let realToken = '';
     try {
       realToken = localStorage.getItem(DEVICE_TOKEN_KEY) || '';
+      // 店面知識系統存的是 JSON 字串（前後有引號，例如 "abc123"），要拆掉引號才是真正的裝置碼
+      if (realToken.trim().charAt(0) === '"') {
+        const parsed = JSON.parse(realToken);
+        realToken = typeof parsed === 'string' ? parsed : '';
+      }
     } catch (e) {
       realToken = '';
     }

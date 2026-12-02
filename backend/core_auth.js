@@ -47,6 +47,8 @@ function Z_storeName(code, storeRows) {
 /** 依裝置鑰匙找裝置；找不到或停用 → device_invalid */
 function Z_findDevice(devices, deviceToken, storeRows) {
   var t = String(deviceToken || '').trim();
+  // 店面知識系統把裝置碼存成 JSON 字串（前後有引號）；前台沒拆掉時這裡也拆
+  if (t.length >= 2 && t.charAt(0) === '"' && t.charAt(t.length - 1) === '"') t = t.slice(1, -1).trim();
   if (t === '') throw Z_err('device_invalid', '這台裝置還沒在店面知識系統登記');
   for (var i = 0; i < (devices || []).length; i++) {
     var d = devices[i];
