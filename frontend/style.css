@@ -1398,3 +1398,21 @@ body.pe-open { overflow: hidden; }
 .version-head { font-weight: 700; color: var(--text); margin-bottom: 4px; }
 .kv-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pick-card.is-removing { border-color: var(--danger); opacity: .55; }
+
+/* ===== 草稿暫存（規格 4.0a） ===== */
+.draft-note {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 14px; padding: 10px 14px; border-radius: 10px;
+  background: var(--success-soft); border: 1px solid var(--success-border); color: var(--success); font-weight: 700;
+}
+.draft-box { border-color: var(--warning-border); background: var(--warning-soft); }
+.draft-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 0; border-top: 1px solid var(--warning-border); }
+.draft-item:first-of-type { border-top: 0; }
+.draft-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.draft-time { color: var(--text-soft); font-size: 13px; }
+.draft-btns { display: flex; gap: 8px; }
+
+/* ===== 給廠商的圖片：預覽 ===== */
+.share-preview { max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.share-preview img { display: block; width: 100%; }
