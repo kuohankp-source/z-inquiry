@@ -160,6 +160,8 @@ function Z_sheetStore() {
       return m;
     },
     table: function (name) {
+      // 封存表還沒建（老闆還沒執行初始化）時當作空的，不讓查詢出錯
+      if (name.indexOf(Z_ARCHIVE_PREFIX) === 0 && !Z_ss().getSheetByName(name)) return [];
       return Z_CACHED_TABLES.indexOf(name) >= 0 ? Z_cachedTable(name) : Z_readRows(name);
     },
     getCase: function (id) {
