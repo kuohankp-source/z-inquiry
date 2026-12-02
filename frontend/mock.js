@@ -110,7 +110,12 @@
         '標題': '問配件／內襯單買報價',
         '內文': '客人詢問此帽款的鏡片／內襯配件是否可單獨訂購？請協助確認報價與交期。',
         '使用次數': 5
-      }
+      },
+      { id: 'T3', '類別': '對客人', '標題': '有現貨', '內文': '您好！您詢問的商品目前有現貨，歡迎到店試戴，或告訴我們尺寸幫您保留。', '使用次數': 6 },
+      { id: 'T4', '類別': '對客人', '標題': '需訂貨', '內文': '您好！您詢問的商品需要向廠商訂貨，約 7～10 個工作天到店，需要幫您訂嗎？', '使用次數': 3 },
+      { id: 'T5', '類別': '對廠商', '標題': '問交期', '內文': '請問這款目前有沒有現貨？沒有的話下一批大約什麼時候到？', '使用次數': 4 },
+      { id: 'T6', '類別': '對門市（答覆）', '標題': '現貨可保留', '內文': '有現貨，客人要的話可以保留 3 天。', '使用次數': 2 },
+      { id: 'T7', '類別': '對門市（退回補件）', '標題': '補拍內標', '內文': '請補拍帽子內標（尺寸與製造日期那張）。', '使用次數': 2 }
     ];
 
     const cases = [
@@ -526,6 +531,40 @@
         responses: []
       },
 
+      // 7b. 北屯：等廠商回覆（店長待辦）
+      {
+        '單號': 'QD26120201', '店別': 'D', '是否測試單': false,
+        '客人姓名': '吳承恩', '電話': '0911222333', 'Line': '',
+        '詢問商品': 'SHOEI GT-Air 3 鏡片', '詢問內容': '想換深色鏡片，問有沒有原廠深墨片與價格。',
+        '照片': ['mock_photo_9'], '目前狀態': '等廠商回覆', '目前第幾輪': 1,
+        '到期時間': offsetISO(-60), '下次聯絡時間': '', '建議下一步': '', '逾時': true,
+        '建檔時間': offsetISO(-4000), '最新給客人的訊息': '', '本輪選項': [], '結案類型': '', '結案時間': '',
+        history: [
+          { '第幾輪': 1, '動作': '建檔', '前狀態': '', '後狀態': '待店長處理', '內部說明': '', '給客人的訊息': '',
+            '提供給客人的選項': [], '附加照片': ['mock_photo_9'], '人員代碼': 'B07', '時間': offsetISO(-4000) },
+          { '第幾輪': 1, '動作': '已問廠商', '前狀態': '待店長處理', '後狀態': '等廠商回覆', '內部說明': '（廠商紀錄，僅後台可見）',
+            '給客人的訊息': '', '提供給客人的選項': [], '附加照片': [], '人員代碼': 'S', '時間': offsetISO(-1500) }
+        ],
+        vendor: [
+          { '第幾輪': 1, '類型': '已問', '廠商': 'SHOEI 總代理', '內容': '問 CNS-1C 深墨片現貨與進價', '人員代碼': 'S', '時間': offsetISO(-1500) }
+        ],
+        contacts: [], responses: []
+      },
+      // 7c. 松竹：待店長處理
+      {
+        '單號': 'QM26120201', '店別': 'M', '是否測試單': false,
+        '客人姓名': '鄭心怡', '電話': '0933444555', 'Line': 'xinyi_0933',
+        '詢問商品': 'Arai Tour-X5 L號', '詢問內容': '客人想問越野帽 Tour-X5 消光黑 L 號，有沒有現貨。',
+        '照片': ['mock_photo_8'], '目前狀態': '待店長處理', '目前第幾輪': 1,
+        '到期時間': offsetISO(1500), '下次聯絡時間': '', '建議下一步': '', '逾時': false,
+        '建檔時間': offsetISO(-200), '最新給客人的訊息': '', '本輪選項': [], '結案類型': '', '結案時間': '',
+        history: [
+          { '第幾輪': 1, '動作': '建檔', '前狀態': '', '後狀態': '待店長處理', '內部說明': '', '給客人的訊息': '',
+            '提供給客人的選項': [], '附加照片': ['mock_photo_8'], '人員代碼': 'C03', '時間': offsetISO(-200) }
+        ],
+        contacts: [], responses: []
+      },
+
       // 8. 已結案（勾選「包含已結案」查詢可找到，可點轉回店長重開第 2 輪）
       {
         '單號': 'QS26120101',
@@ -615,8 +654,20 @@
           store: 'S',
           storeName: '中友',
           perms: ['門市操作', '修改基本資料', '管理常用提問', '轉客訂單']
+        },
+        // 模擬店長（規格 4.2）：人員代碼 S、密碼 9999
+        S: {
+          code: 'S',
+          password: '9999',
+          name: '店長',
+          role: '店長',
+          store: 'S',
+          storeName: '中友',
+          perms: ['修改基本資料', '管理常用提問', '轉客訂單', '看三店案件', '看廠商細節', '問廠商', '退回補件', '答覆',
+            '作廢', '管理常用回覆', '看老闆面板', '回報問題清單', '管理聯絡規則假日']
         }
       },
+      stores: [{ code: 'S', name: '中友' }, { code: 'D', name: '北屯' }, { code: 'M', name: '松竹' }],
       sessions: {},
       failCount: 0,
       options,
@@ -706,26 +757,49 @@
       if (st === '待聯絡客人' || st === '聯絡中') {
         actions.push('記錄聯絡');
       }
-      if ((st === '待聯絡客人' || st === '聯絡中' || st === '客人已回應' || st === '結案') && c['結案類型'] !== '轉客訂單') {
+      if ((st === '待聯絡客人' || st === '聯絡中' || st === '客人已回應' || st === '結案') && c['結案類型'] !== '轉客訂單' && c['結案類型'] !== '作廢') {
         actions.push('轉回店長');
       }
       if (st === '待補件' || st === '待聯絡客人' || st === '聯絡中' || st === '客人已回應') {
         actions.push('結案');
       }
     }
+    if (perms.includes('問廠商')) {
+      if (st === '待店長處理' || st === '等廠商回覆') actions.push('待問廠商');
+      if (st === '待店長處理' || st === '待詢問廠商') actions.push('已問廠商');
+      if (st === '等廠商回覆') actions.push('記錄廠商回覆');
+    }
+    if (perms.includes('退回補件') && MGR_STATES.includes(st)) actions.push('退回補件');
+    if (perms.includes('答覆') && MGR_STATES.includes(st)) actions.push('答覆');
     if (perms.includes('轉客訂單')) {
       if ((st === '聯絡中' || st === '客人已回應') && reachedCustomer(c)) actions.push('轉客訂單');
       if (st === '結案' && c['結案類型'] === '轉客訂單') actions.push('填客訂單號');
     }
+    if (perms.includes('作廢') && st !== '結案') actions.push('作廢');
     if (canEdit && st !== '結案') {
       actions.push('修改基本資料');
     }
     return actions;
   }
 
+  const MGR_STATES = ['待店長處理', '待詢問廠商', '等廠商回覆'];
+
+  function isMgr(user) {
+    return Boolean(user && (user.perms || []).includes('看三店案件'));
+  }
+
+  function sortCases(list) {
+    return list.slice().sort((a, b) => {
+      if (a['逾時'] !== b['逾時']) return a['逾時'] ? -1 : 1;
+      const ta = a['到期時間'] ? Date.parse(a['到期時間']) : Number.MAX_SAFE_INTEGER;
+      const tb = b['到期時間'] ? Date.parse(b['到期時間']) : Number.MAX_SAFE_INTEGER;
+      return ta - tb;
+    });
+  }
+
   function getTodoCases() {
     const todoStates = new Set(['待補件', '待聯絡客人', '聯絡中', '客人已回應']);
-    const list = db.cases.filter((c) => todoStates.has(c['目前狀態']));
+    const list = db.cases.filter((c) => todoStates.has(c['目前狀態']) && c['店別'] === db.device.store);
     // 依規格：逾時優先、到期時間早的優先
     list.sort((a, b) => {
       if (a['逾時'] !== b['逾時']) return a['逾時'] ? -1 : 1;
@@ -883,7 +957,7 @@
           return {
             ok: false,
             error: 'login_failed',
-            message: '人員代碼或密碼錯誤，請再試一次（模擬帳號：A01 / 1234）'
+            message: '人員代碼或密碼錯誤，請再試一次（模擬帳號：門市 A01 / 1234；店長 S / 9999）'
           };
         }
         db.failCount = 0;
@@ -919,13 +993,28 @@
         const sortedTemplates = clone(db.templates).sort(
           (a, b) => (b['使用次數'] || 0) - (a['使用次數'] || 0)
         );
+        if (isMgr(auth.user)) {
+          const open = db.cases.filter((c) => c['目前狀態'] !== '結案');
+          return {
+            ok: true,
+            now: new Date().toISOString(),
+            user: userPublic,
+            perms: clone(perms),
+            todos: sortCases(open.filter((c) => MGR_STATES.includes(c['目前狀態']))).map(toSummary),
+            hints: sortCases(open.filter((c) => c['目前狀態'] === '客人已回應')).map(toSummary),
+            board: sortCases(open).map(toSummary),
+            stores: clone(db.stores),
+            templates: sortedTemplates,
+            options: clone(db.options)
+          };
+        }
         return {
           ok: true,
           now: new Date().toISOString(),
           user: userPublic,
           perms: clone(perms),
           todos: getTodoCases(),
-          templates: sortedTemplates,
+          templates: sortedTemplates.filter((t) => t['類別'] === '門市提問'),
           options: clone(db.options)
         };
       }
@@ -937,6 +1026,7 @@
         const includeClosed = Boolean(payload.includeClosed);
         const matched = db.cases
           .filter((c) => {
+            if (!isMgr(auth.user) && c['店別'] !== auth.user.store) return false;
             if (!includeClosed && c['目前狀態'] === '結案') return false;
             if (!q) return true;
             const hay = [
@@ -974,7 +1064,11 @@
           responses: clone(found.responses || []),
           actions: computeActions(found, auth.user)
         };
+        if (!isMgr(auth.user) && found['店別'] !== auth.user.store) {
+          return { ok: false, error: 'forbidden', message: '只能看本店案件' };
+        }
         if (found['結案類型'] === '轉客訂單') detailRes.orderDraft = buildOrderDraft(found);
+        if ((auth.user.perms || []).includes('看廠商細節')) detailRes.vendor = clone(found.vendor || []);
         return detailRes;
       }
 
@@ -1250,6 +1344,65 @@
             '人員代碼': auth.user.code,
             '時間': now
           });
+          return { ok: true, id, case: toSummary(found) };
+        }
+
+        // ── 店長動作（規格 3.2） ──
+        const pushHistory = (action, after, extra) => {
+          found.history.push(Object.assign({
+            '第幾輪': found['目前第幾輪'], '動作': action, '前狀態': prevStatus, '後狀態': after,
+            '內部說明': '', '給客人的訊息': '', '提供給客人的選項': [], '附加照片': [],
+            '人員代碼': auth.user.code, '時間': now
+          }, extra || {}));
+        };
+        const addPhotos = Array.isArray(data['照片']) ? data['照片'] : [];
+        const need = (k, label) => (String(data[k] || '').trim() ? null : { ok: false, error: 'invalid', message: '請填寫「' + label + '」' });
+
+        if (actName === '待問廠商' || actName === '已問廠商' || actName === '記錄廠商回覆') {
+          if (actName === '已問廠商') { const e = need('廠商', '廠商') || need('內容', '內容'); if (e) return e; }
+          if (actName === '記錄廠商回覆') { const e = need('內容', '內容'); if (e) return e; }
+          const after = { '待問廠商': '待詢問廠商', '已問廠商': '等廠商回覆', '記錄廠商回覆': prevStatus }[actName];
+          found.vendor = found.vendor || [];
+          found.vendor.push({ '第幾輪': found['目前第幾輪'], '類型': { '待問廠商': '待問', '已問廠商': '已問', '記錄廠商回覆': '回覆' }[actName],
+            '廠商': String(data['廠商'] || ''), '內容': String(data['內容'] || ''), '人員代碼': auth.user.code, '時間': now });
+          found['目前狀態'] = after;
+          pushHistory(actName, after, { '內部說明': '（廠商紀錄，僅後台可見）' });
+          return { ok: true, id, case: toSummary(found) };
+        }
+
+        if (actName === '退回補件') {
+          const e = need('內部說明', '缺什麼'); if (e) return e;
+          found['目前狀態'] = '待補件';
+          found['逾時'] = false;
+          found['到期時間'] = offsetISO(300);
+          found['照片'] = (found['照片'] || []).concat(addPhotos);
+          pushHistory('退回補件', '待補件', { '內部說明': String(data['內部說明']).trim(), '附加照片': clone(addPhotos) });
+          return { ok: true, id, case: toSummary(found) };
+        }
+
+        if (actName === '答覆') {
+          const e = need('內部說明', '給門市的說明') || need('給客人的訊息', '給客人的訊息'); if (e) return e;
+          const opts = (Array.isArray(data['選項']) ? data['選項'] : []).map((x) => String(x).trim()).filter(Boolean);
+          found['目前狀態'] = '待聯絡客人';
+          found['逾時'] = false;
+          found['到期時間'] = offsetISO(300);
+          found['建議下一步'] = found['Line'] ? '請用 Line 聯絡客人' : '請用電話聯絡客人';
+          found['最新給客人的訊息'] = String(data['給客人的訊息']).trim();
+          found['本輪選項'] = opts;
+          found['照片'] = (found['照片'] || []).concat(addPhotos);
+          pushHistory('答覆', '待聯絡客人', { '內部說明': String(data['內部說明']).trim(),
+            '給客人的訊息': found['最新給客人的訊息'], '提供給客人的選項': clone(opts), '附加照片': clone(addPhotos) });
+          return { ok: true, id, case: toSummary(found) };
+        }
+
+        if (actName === '作廢') {
+          const e = need('內部說明', '作廢原因'); if (e) return e;
+          found['目前狀態'] = '結案';
+          found['逾時'] = false;
+          found['到期時間'] = '';
+          found['結案類型'] = '作廢';
+          found['結案時間'] = now;
+          pushHistory('作廢', '結案', { '內部說明': String(data['內部說明']).trim() });
           return { ok: true, id, case: toSummary(found) };
         }
 

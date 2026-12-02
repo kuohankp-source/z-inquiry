@@ -147,6 +147,34 @@ function Z_rowsFor(store, table, id) {
   return store.table(table).filter(function (r) { return String(r['單號']) === String(id); });
 }
 
+/** 店長的四類常用回覆（規格 4.2.3） */
+var Z_MANAGER_TEMPLATE_CATEGORIES = ['對廠商', '對門市（答覆）', '對門市（退回補件）', '對客人'];
+var Z_MANAGER_TODO_STATES = ['待店長處理', '待詢問廠商', '等廠商回覆'];
+
+/**
+ * 店長／老闆首頁（規格 4.2.1、4.2.4）：
+ *   todos：三店「待店長處理、待詢問廠商、等廠商回覆」
+ *   hints：「客人已回應」（提示，門市會處理）
+ *   board：所有運作中案件（有「看老闆面板」權限才給），逾時突顯由前台做
+ */
+function Z_managerHome(ctx) {
+  var store = ctx.env.store;
+  var open = store.openCases();
+  var sum = function (c) { return Z_caseSummary(c, ctx.now); };
+  var out = {
+    now: ctx.now.toISOString(), user: ctx.user, perms: ctx.perms,
+    todos: Z_sortTodos(open.filter(function (c) { return Z_MANAGER_TODO_STATES.indexOf(String(c.目前狀態)) >= 0; }).map(sum)),
+    hints: Z_sortTodos(open.filter(function (c) { return String(c.目前狀態) === '客人已回應'; }).map(sum)),
+    stores: store.table('店別').map(function (r) { return { code: String(r['代碼']), name: String(r['名稱'] || r['代碼']) }; }),
+    templates: Z_publicTemplates(store.table('常用模組')).filter(function (t) {
+      return ctx.perms.indexOf(Z_templatePerm(t.類別)) >= 0 || t.類別 === '門市提問';
+    }),
+    options: Z_frontOptions(ctx.settings)
+  };
+  if (ctx.perms.indexOf('看老闆面板') >= 0) out.board = Z_sortTodos(open.map(sum));
+  return out;
+}
+
 /** 依權限：常用模組各類別要什麼權限 */
 function Z_templatePerm(category) {
   return category === '門市提問' ? '管理常用提問' : '管理常用回覆';
@@ -191,6 +219,7 @@ var Z_API_HANDLERS = {
   },
 
   home: function (ctx) {
+    if (ctx.perms.indexOf('看三店案件') >= 0) return Z_managerHome(ctx);
     var store = ctx.env.store, s = ctx.settings;
     var open = store.openCases().filter(function (c) { return Z_canSee(ctx, c); });
     var stores = ctx.user.store ? [ctx.user.store]
@@ -301,6 +330,10 @@ var Z_API_HANDLERS = {
 
   template: function (ctx) {
     var store = ctx.env.store, req = ctx.req;
+    if (req.op === 'save' && String(req.類別 || '').trim() !== '門市提問' &&
+        Z_MANAGER_TEMPLATE_CATEGORIES.indexOf(String(req.類別 || '').trim()) < 0) {
+      throw Z_err('invalid', '常用文字的類別不對');
+    }
     if (req.op === 'use') {
       var row = store.table('常用模組').filter(function (r) { return String(r['編號']) === String(req.id); })[0];
       if (!row) throw Z_err('invalid', '找不到這則常用文字');

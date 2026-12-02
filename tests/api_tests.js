@@ -204,6 +204,44 @@ module.exports = function (Z) {
     eq(call(env, { action: 'photo', session: s, fileId: f }).mimeType, 'image/jpeg');
   });
 
+  // ───── 店長／老闆後台（規格 4.2） ─────
+  test('API 店長首頁：三店待處理、客人已回應提示、老闆面板全部運作中', () => {
+    const { env, s, boss } = setup();
+    const sD = loginAs(env, 'tok-D', 'A01', '1234').session;
+    const a = create(env, s).id;            // S 待店長處理
+    const b = create(env, sD).id;           // D 待店長處理
+    const c = create(env, s).id;
+    call(env, { action: 'act', session: boss, id: b, 動作: '已問廠商', 資料: { 廠商: 'Arai', 內容: '問交期' } });
+    call(env, { action: 'act', session: boss, id: c, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: 'x' } });
+    const h = call(env, { action: 'home', session: boss });
+    eq(JSON.stringify(h.todos.map(t => t.單號).sort()), JSON.stringify([a, b].sort()));
+    eq(h.todos.find(t => t.單號 === b).目前狀態, '等廠商回覆');
+    eq(h.hints.length, 0);
+    eq(h.board.length, 3, '老闆面板列出所有運作中');
+    eq(h.stores.map(x => x.code).join(','), 'S,D,M');
+    env.store.tables['案件'].find(x => x.單號 === c).目前狀態 = '客人已回應';
+    eq(call(env, { action: 'home', session: boss }).hints[0].單號, c);
+    // 門市首頁不變：沒有 board
+    eq(call(env, { action: 'home', session: s }).board, undefined);
+  });
+  test('API 常用回覆：店長存四類、首頁拿得到；類別亂填擋下', () => {
+    const { env, s, boss } = setup();
+    ['對廠商', '對門市（答覆）', '對門市（退回補件）', '對客人'].forEach((k, i) =>
+      call(env, { action: 'template', session: boss, op: 'save', 類別: k, 標題: 't' + i, 內文: 'b' + i }));
+    call(env, { action: 'template', session: s, op: 'save', 類別: '門市提問', 標題: 'q', 內文: 'q' });
+    const h = call(env, { action: 'home', session: boss });
+    eq(h.templates.length, 5);
+    eq(call(env, { action: 'home', session: s }).templates.length, 1, '門市只拿到門市提問');
+    fails(env, { action: 'template', session: boss, op: 'save', 類別: '亂填', 標題: 'x', 內文: 'y' }, 'invalid');
+  });
+  test('API 店長詳情的可用動作：待店長處理時可問廠商、退回補件、答覆、作廢', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    const acts = call(env, { action: 'case', session: boss, id }).actions;
+    ['待問廠商', '已問廠商', '退回補件', '答覆', '作廢', '修改基本資料'].forEach(a => assert.ok(acts.indexOf(a) >= 0, a));
+    assert.ok(acts.indexOf('記錄廠商回覆') < 0);
+  });
+
   test('API 待辦排序：逾時優先', () => {
     const { env, s, boss } = setup();
     const a = create(env, s).id, b = create(env, s).id;

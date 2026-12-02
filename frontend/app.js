@@ -42,6 +42,12 @@
     templates: [],
     options: JSON.parse(JSON.stringify(DEFAULT_OPTIONS)),
     homeLoaded: false,
+    // 店長／老闆後台
+    hints: [],
+    board: null,
+    stores: [],
+    managerTab: 'todo',
+    managerStoreFilter: '',
     idleMinutes: DEFAULT_IDLE_MINUTES,
     idleTimer: null,
 
@@ -113,7 +119,7 @@
   }
 
   function statusBadgeClass(status) {
-    const known = ['待補件', '客人已回應', '待聯絡客人', '聯絡中', '結案'];
+    const known = ['待補件', '客人已回應', '待聯絡客人', '聯絡中', '結案', '待店長處理', '待詢問廠商', '等廠商回覆'];
     return known.includes(status) ? 'badge-status-' + status : 'badge-status-default';
   }
 
@@ -603,9 +609,11 @@
     if (loggedIn) {
       elTopbar.classList.remove('hidden');
       elFabReport.classList.remove('hidden');
-      elTopbarStore.textContent = state.user.storeName
-        ? state.user.storeName + '店'
-        : state.user.store || '';
+      elTopbarStore.textContent = isManager()
+        ? (state.user.role || '店長') + '後台'
+        : state.user.storeName
+          ? state.user.storeName + '店'
+          : state.user.store || '';
       elTopbarUser.textContent = `${state.user.name}（${state.user.code}）`;
     } else {
       elTopbar.classList.add('hidden');
@@ -763,7 +771,7 @@
           ${
             isUnboundStore
               ? `<div class="form-error" style="margin-top:0; margin-bottom:16px;">
-                   此裝置未綁定門市（屬店長／老闆裝置），門市同事請改用店內平板或門市手機登入。
+                   此裝置沒有綁定門市：店長、老闆可以登入；門市同事請改用店內平板或門市手機。
                  </div>`
               : ''
           }
@@ -817,9 +825,10 @@
             state.isMock
               ? `
             <div class="mock-helper-box">
-              <p><strong>模擬測試帳號：</strong>代碼 <code>A01</code>、密碼 <code>1234</code>（中友店・小明）</p>
+              <p><strong>模擬測試帳號：</strong>門市 <code>A01</code> / <code>1234</code>（中友店・小明）；店長 <code>S</code> / <code>9999</code></p>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" id="mock-fill-btn" class="btn btn-outline btn-sm">帶入 A01 / 1234</button>
+                <button type="button" id="mock-fill-btn" class="btn btn-outline btn-sm">帶入門市 A01</button>
+                <button type="button" id="mock-fill-mgr-btn" class="btn btn-outline btn-sm">帶入店長 S</button>
                 <button type="button" id="mock-clear-dev-btn" class="btn btn-outline btn-sm">切換回「未登記裝置」畫面</button>
               </div>
             </div>
@@ -890,6 +899,14 @@
       });
     }
 
+    const mockFillMgr = document.getElementById('mock-fill-mgr-btn');
+    if (mockFillMgr) {
+      mockFillMgr.addEventListener('click', () => {
+        codeInput.value = 'S';
+        pwdInput.value = '9999';
+      });
+    }
+
     const mockClearDev = document.getElementById('mock-clear-dev-btn');
     if (mockClearDev) {
       mockClearDev.addEventListener('click', () => {
@@ -931,6 +948,9 @@
     state.todos = Array.isArray(res.todos) ? res.todos : [];
     state.templates = Array.isArray(res.templates) ? res.templates : [];
     state.options = Object.assign({}, DEFAULT_OPTIONS, res.options || {});
+    state.hints = Array.isArray(res.hints) ? res.hints : [];
+    state.board = Array.isArray(res.board) ? res.board : null;
+    state.stores = Array.isArray(res.stores) ? res.stores : [];
     state.homeLoaded = true;
 
     updateChrome();
@@ -963,6 +983,7 @@
           <div class="case-badges">
             ${overdue ? '<span class="badge badge-overdue">逾時</span>' : ''}
             ${isTest ? '<span class="badge badge-test">測試單</span>' : ''}
+            ${isManager() ? `<span class="badge badge-store">${escapeHtml(storeNameOf(item['店別']))}</span>` : ''}
             <span class="badge ${statusBadgeClass(status)}">${escapeHtml(status)}</span>
             <span class="badge badge-status-default">第 ${escapeHtml(item['目前第幾輪'] || 1)} 輪</span>
           </div>
@@ -1002,6 +1023,7 @@
   }
 
   function renderHomeView() {
+    if (isManager()) return renderManagerHome();
     const todos = state.todos || [];
     const overdueCount = todos.filter((t) => t['逾時']).length;
 
@@ -1073,6 +1095,412 @@
       btn.addEventListener('click', () => {
         state.backTarget = 'home';
         navigateToCase(btn.getAttribute('data-open-case'));
+      });
+    });
+  }
+
+  // ===== 店長／老闆後台（規格 4.2） =====
+
+  const MANAGER_GROUP_ORDER = ['待店長處理', '待詢問廠商', '等廠商回覆'];
+
+  function isManager() {
+    return (state.perms || []).includes('看三店案件');
+  }
+
+  function canCreateCase() {
+    return (state.perms || []).includes('門市操作') && Boolean(state.user && state.user.store);
+  }
+
+  function storeNameOf(code) {
+    const s = (state.stores || []).find((x) => x.code === code);
+    return s ? s.name : code;
+  }
+
+  function filterByStore(list) {
+    const f = state.managerStoreFilter;
+    return f ? list.filter((x) => x['店別'] === f) : list;
+  }
+
+  function renderGroupedCases(list, order) {
+    const groups = new Map();
+    order.forEach((st) => groups.set(st, []));
+    list.forEach((item) => {
+      const st = item['目前狀態'] || '其他';
+      if (!groups.has(st)) groups.set(st, []);
+      groups.get(st).push(item);
+    });
+    let html = '';
+    groups.forEach((items, statusName) => {
+      if (items.length === 0) return;
+      const gOverdue = items.filter((x) => x['逾時']).length;
+      html += `
+        <section class="todo-group">
+          <h2 class="todo-group-header">
+            <span class="badge ${statusBadgeClass(statusName)}" style="font-size:15px; padding:5px 12px;">${escapeHtml(statusName)}</span>
+            <span>${items.length} 件</span>
+            ${gOverdue > 0 ? `<span class="badge badge-overdue">逾時 ${gOverdue}</span>` : ''}
+          </h2>
+          <div class="todo-grid">${items.map(renderCaseSummaryCard).join('')}</div>
+        </section>`;
+    });
+    return html;
+  }
+
+  function renderManagerHome() {
+    const tab = state.managerTab || 'todo';
+    const todos = filterByStore(state.todos || []);
+    const hints = filterByStore(state.hints || []);
+    const board = state.board ? filterByStore(state.board) : null;
+    const overdueTodo = todos.filter((t) => t['逾時']).length;
+    const overdueBoard = board ? board.filter((t) => t['逾時']).length : 0;
+
+    let body = '';
+    if (tab === 'todo') {
+      body = renderGroupedCases(todos, MANAGER_GROUP_ORDER) || `
+        <div class="card empty-state">
+          <div style="font-size:36px; margin-bottom:8px;">✓</div>
+          <div style="font-size:18px; font-weight:800; color:var(--text);">目前沒有要店長處理的詢問單</div>
+        </div>`;
+    } else if (tab === 'hints') {
+      body = hints.length
+        ? `<p class="form-hint" style="margin:0 0 12px;">客人已在查詢頁挑了選項，門市會接著聯絡；這裡只是讓店長知道。</p>
+           <div class="todo-grid">${hints.map(renderCaseSummaryCard).join('')}</div>`
+        : `<div class="card empty-state"><p style="margin:0;">目前沒有客人回應</p></div>`;
+    } else if (tab === 'board' && board) {
+      const overdueFirst = board.slice().sort((a, b) => (a['逾時'] === b['逾時'] ? 0 : a['逾時'] ? -1 : 1));
+      body = board.length
+        ? `<p class="form-hint" style="margin:0 0 12px;">所有還沒結案的詢問單，逾時的排在最前面（紅框）。</p>
+           <div class="todo-grid">${overdueFirst.map(renderCaseSummaryCard).join('')}</div>`
+        : `<div class="card empty-state"><p style="margin:0;">目前沒有運作中的詢問單</p></div>`;
+    }
+
+    const storeChips = [{ code: '', name: '全部' }].concat(state.stores || [])
+      .map((s) => `<button type="button" class="chip ${state.managerStoreFilter === s.code ? 'is-active' : ''}" data-store-filter="${escapeHtml(s.code)}">${escapeHtml(s.name)}</button>`)
+      .join('');
+
+    elMain.innerHTML = `
+      <div class="home-toolbar">
+        ${canCreateCase() ? '<button type="button" id="btn-new-case" class="btn btn-outline btn-lg">＋ 新增詢問單</button>' : ''}
+        <button type="button" id="btn-go-search" class="btn btn-outline btn-lg btn-grow">查詢案件</button>
+        <button type="button" id="btn-refresh-home" class="btn btn-outline btn-lg">重新整理</button>
+      </div>
+
+      <div class="mgr-tabs" role="tablist">
+        <button type="button" class="mgr-tab ${tab === 'todo' ? 'is-active' : ''}" data-mgr-tab="todo" role="tab">
+          待處理 <span class="mgr-count">${todos.length}</span>${overdueTodo ? `<span class="badge badge-overdue">逾時 ${overdueTodo}</span>` : ''}
+        </button>
+        <button type="button" class="mgr-tab ${tab === 'hints' ? 'is-active' : ''}" data-mgr-tab="hints" role="tab">
+          客人已回應 <span class="mgr-count">${hints.length}</span>
+        </button>
+        ${board ? `<button type="button" class="mgr-tab ${tab === 'board' ? 'is-active' : ''}" data-mgr-tab="board" role="tab">
+          全部運作中 <span class="mgr-count">${board.length}</span>${overdueBoard ? `<span class="badge badge-overdue">逾時 ${overdueBoard}</span>` : ''}
+        </button>` : ''}
+      </div>
+
+      <div class="chip-row" aria-label="依店別篩選">${storeChips}</div>
+
+      ${body}
+    `;
+
+    const newBtn = document.getElementById('btn-new-case');
+    if (newBtn) newBtn.addEventListener('click', renderNewCaseView);
+    document.getElementById('btn-go-search').addEventListener('click', renderSearchView);
+    document.getElementById('btn-refresh-home').addEventListener('click', (e) => {
+      withButtonLock(e.currentTarget, navigateToHome, '載入中…');
+    });
+    elMain.querySelectorAll('[data-mgr-tab]').forEach((b) => b.addEventListener('click', () => {
+      state.managerTab = b.getAttribute('data-mgr-tab');
+      renderManagerHome();
+    }));
+    elMain.querySelectorAll('[data-store-filter]').forEach((b) => b.addEventListener('click', () => {
+      state.managerStoreFilter = b.getAttribute('data-store-filter');
+      renderManagerHome();
+    }));
+    elMain.querySelectorAll('[data-open-case]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.backTarget = 'home';
+        navigateToCase(btn.getAttribute('data-open-case'));
+      });
+    });
+  }
+
+  /** 廠商紀錄（只有店長／老闆拿得到） */
+  function renderVendorHtml(vendor) {
+    if (!Array.isArray(vendor)) return '';
+    const items = vendor.length
+      ? vendor.map((v) => `
+          <div class="vendor-item">
+            <div class="vendor-head">
+              <span class="badge badge-status-default">第 ${escapeHtml(v['第幾輪'] || 1)} 輪・${escapeHtml(v['類型'])}</span>
+              ${v['廠商'] ? `<strong>${escapeHtml(v['廠商'])}</strong>` : ''}
+              <span class="vendor-time">${escapeHtml(v['人員代碼'] || '')}・${escapeHtml(formatTWTime(v['時間']))}</span>
+            </div>
+            ${v['內容'] ? `<div class="vendor-body">${escapeHtml(v['內容'])}</div>` : ''}
+          </div>`).join('')
+      : '<p style="color:var(--text-soft); margin:0;">還沒有廠商紀錄</p>';
+    return `
+      <div class="card vendor-box">
+        <h2 class="card-title">廠商紀錄（${vendor.length}）<span class="vendor-private">門市看不到</span></h2>
+        ${items}
+      </div>`;
+  }
+
+  // 店長動作的輸入欄設定。tpl＝常用回覆類別（規格 4.2.3）
+  const MANAGER_ACTION_FORMS = {
+    '待問廠商': {
+      fields: [
+        { key: '廠商', label: '預計詢問的廠商', type: 'text', placeholder: '例：Arai 總代理（選填）' },
+        { key: '內容', label: '備註', type: 'textarea', tpl: '對廠商', placeholder: '要問什麼（選填）' }
+      ]
+    },
+    '已問廠商': {
+      fields: [
+        { key: '廠商', label: '詢問的廠商', type: 'text', required: true, placeholder: '例：Arai 總代理' },
+        { key: '內容', label: '聯絡內容', type: 'textarea', required: true, tpl: '對廠商', placeholder: '問了什麼' }
+      ]
+    },
+    '記錄廠商回覆': {
+      fields: [
+        { key: '廠商', label: '廠商', type: 'text', placeholder: '哪一家回覆（選填）' },
+        { key: '內容', label: '廠商回覆內容', type: 'textarea', required: true, placeholder: '廠商怎麼說' }
+      ]
+    },
+    '退回補件': {
+      photos: true,
+      fields: [
+        { key: '內部說明', label: '缺什麼（給門市）', type: 'textarea', required: true, tpl: '對門市（退回補件）', placeholder: '例：請補拍帽子內標尺寸' }
+      ]
+    },
+    '答覆': {
+      photos: true,
+      fields: [
+        { key: '內部說明', label: '給門市的說明', type: 'textarea', required: true, tpl: '對門市（答覆）', placeholder: '門市要知道的事（客人看不到）' },
+        { key: '給客人的訊息', label: '給客人的訊息', type: 'textarea', required: true, tpl: '對客人', rows: 5,
+          hint: '用店家對客人的口吻寫，門市會直接複製傳給客人', placeholder: '您好，…' },
+        { key: '選項', label: '提供給客人的選項（選填，一行一個）', type: 'lines', placeholder: '例：\n黑色（現貨）\n白色（需等 2 週）' }
+      ]
+    },
+    '作廢': {
+      danger: true,
+      fields: [
+        { key: '內部說明', label: '作廢原因', type: 'textarea', required: true, placeholder: '例：重複建檔' }
+      ]
+    }
+  };
+
+  function templatesOf(category) {
+    return (state.templates || [])
+      .filter((t) => t['類別'] === category)
+      .sort((a, b) => (b['使用次數'] || 0) - (a['使用次數'] || 0));
+  }
+
+  function renderFormField(f, idx) {
+    const id = `mf-${idx}`;
+    const tplBtn = f.tpl
+      ? `<button type="button" class="btn btn-soft btn-sm" data-tpl-toggle="${idx}">常用</button>`
+      : '';
+    const input = f.type === 'text'
+      ? `<input id="${id}" class="form-control" type="text" placeholder="${escapeHtml(f.placeholder || '')}" />`
+      : `<textarea id="${id}" class="form-control" rows="${f.rows || (f.type === 'lines' ? 3 : 4)}" placeholder="${escapeHtml(f.placeholder || '')}"></textarea>`;
+    const saveBox = f.tpl
+      ? `<label class="tpl-save"><input type="checkbox" data-tpl-save="${idx}" /> 存為常用回覆</label>
+         <input type="text" class="form-control tpl-title hidden" data-tpl-title="${idx}" placeholder="幫這則常用回覆取個短標題" />`
+      : '';
+    return `
+      <div class="form-group">
+        <div class="form-label-row">
+          <label class="form-label" for="${id}">${escapeHtml(f.label)}${f.required ? '<span class="req">*</span>' : ''}</label>
+          ${tplBtn}
+        </div>
+        <div class="tpl-menu hidden" data-tpl-menu="${idx}"></div>
+        ${input}
+        ${f.hint ? `<p class="form-hint">${escapeHtml(f.hint)}</p>` : ''}
+        ${saveBox}
+      </div>`;
+  }
+
+  /** 照片挑選（含編輯）＋上傳，給店長動作用 */
+  function bindPhotoPicker(box, picked, errEl) {
+    const maxPhotos = Number(state.options['照片上限']) || 3;
+    const camInput = box.querySelector('#mf-camera-input');
+    const galInput = box.querySelector('#mf-gallery-input');
+    const gridEl = box.querySelector('#mf-photo-grid');
+    function renderPicked() {
+      gridEl.innerHTML = picked.map((p, i) => `
+        <div class="photo-thumb-card">
+          <img src="${p.dataUrl}" alt="附加照片 ${i + 1}" />
+          <div class="photo-thumb-footer">
+            <span>${formatBytes(p.bytes)}</span>
+            <button type="button" class="photo-del-btn" data-del-i="${i}">刪除</button>
+          </div>
+        </div>`).join('');
+      gridEl.querySelectorAll('[data-del-i]').forEach((b) => b.addEventListener('click', () => {
+        picked.splice(Number(b.getAttribute('data-del-i')), 1);
+        renderPicked();
+      }));
+    }
+    async function addFiles(files) {
+      errEl.classList.add('hidden');
+      for (const f of Array.from(files || [])) {
+        if (picked.length >= maxPhotos) {
+          showToast(`最多附加 ${maxPhotos} 張照片`, 'error');
+          break;
+        }
+        try {
+          const comp = await compressImageFile(f);
+          if (!comp) continue;
+          picked.push(comp);
+          renderPicked();
+        } catch (err) {
+          errEl.textContent = err.message || '圖片壓縮失敗';
+          errEl.classList.remove('hidden');
+        }
+      }
+    }
+    box.querySelector('#mf-camera-btn').addEventListener('click', () => { camInput.value = ''; camInput.click(); });
+    box.querySelector('#mf-gallery-btn').addEventListener('click', () => { galInput.value = ''; galInput.click(); });
+    camInput.addEventListener('change', (e) => addFiles(e.target.files));
+    galInput.addEventListener('change', (e) => addFiles(e.target.files));
+  }
+
+  async function uploadPicked(picked, btn, errEl) {
+    const ids = [];
+    for (let i = 0; i < picked.length; i++) {
+      const p = picked[i];
+      if (p.fileId) { ids.push(p.fileId); continue; }
+      btn.textContent = `上傳照片 ${i + 1}/${picked.length}…`;
+      const up = await api({ action: 'upload', mimeType: p.mimeType, data: p.base64 });
+      if (!up.ok) {
+        if (!up.handled) { errEl.textContent = up.message; errEl.classList.remove('hidden'); }
+        return null;
+      }
+      p.fileId = up.fileId;
+      state.photoCache[up.fileId] = p.dataUrl;
+      ids.push(up.fileId);
+    }
+    return ids;
+  }
+
+  function openManagerActionModal(c, actionName) {
+    const form = MANAGER_ACTION_FORMS[actionName];
+    if (!form) return;
+    const picked = [];
+    const maxPhotos = Number(state.options['照片上限']) || 3;
+
+    openModal(`
+      <div class="modal-header">
+        <h3 class="modal-title">${escapeHtml(actionName)}（${escapeHtml(c['單號'])}）</h3>
+        <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
+      </div>
+      ${form.fields.map(renderFormField).join('')}
+      ${form.photos ? `
+        <div class="form-group">
+          <label class="form-label">附加照片（選填，最多 ${maxPhotos} 張，可畫線、框選）</label>
+          <div class="photo-actions">
+            <button type="button" id="mf-camera-btn" class="btn btn-soft btn-sm">拍照</button>
+            <button type="button" id="mf-gallery-btn" class="btn btn-outline btn-sm">從相簿選擇</button>
+          </div>
+          <input id="mf-camera-input" type="file" accept="image/*" capture="environment" class="hidden" />
+          <input id="mf-gallery-input" type="file" accept="image/*" multiple class="hidden" />
+          <div id="mf-photo-grid" class="photo-grid"></div>
+        </div>` : ''}
+      ${form.danger ? '<div class="form-error" style="margin-top:0;">作廢後這張單會直接結案，不能重開。</div>' : ''}
+      <div id="mf-error" class="form-error hidden"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-modal>取消</button>
+        <button type="button" id="mf-submit" class="btn ${form.danger ? 'btn-danger' : 'btn-primary'}">確認${escapeHtml(actionName)}</button>
+      </div>
+    `, (box) => {
+      const errEl = box.querySelector('#mf-error');
+      const submitBtn = box.querySelector('#mf-submit');
+      if (form.photos) bindPhotoPicker(box, picked, errEl);
+
+      // 常用回覆：點「常用」展開清單；點一則→接在輸入欄後面，可再修改
+      form.fields.forEach((f, idx) => {
+        if (!f.tpl) return;
+        const toggle = box.querySelector(`[data-tpl-toggle="${idx}"]`);
+        const menu = box.querySelector(`[data-tpl-menu="${idx}"]`);
+        const input = box.querySelector(`#mf-${idx}`);
+        toggle.addEventListener('click', () => {
+          if (!menu.classList.contains('hidden')) { menu.classList.add('hidden'); return; }
+          const list = templatesOf(f.tpl);
+          menu.innerHTML = list.length
+            ? list.map((t) => `<button type="button" class="tpl-item" data-tpl-id="${escapeHtml(t.id)}">
+                 <span class="tpl-item-title">${escapeHtml(t['標題'])}</span>
+                 <span class="tpl-item-body">${escapeHtml(t['內文'])}</span></button>`).join('')
+            : `<div class="tpl-empty">「${escapeHtml(f.tpl)}」還沒有常用回覆。送出時勾「存為常用回覆」就會加進來。</div>`;
+          menu.classList.remove('hidden');
+          menu.querySelectorAll('[data-tpl-id]').forEach((b) => b.addEventListener('click', () => {
+            const t = list.find((x) => x.id === b.getAttribute('data-tpl-id'));
+            if (!t) return;
+            input.value = input.value.trim() ? input.value.replace(/\s+$/, '') + '\n' + t['內文'] : t['內文'];
+            menu.classList.add('hidden');
+            input.focus();
+            t['使用次數'] = (t['使用次數'] || 0) + 1;
+            api({ action: 'template', op: 'use', id: t.id }).catch(() => {});
+          }));
+        });
+        const saveCb = box.querySelector(`[data-tpl-save="${idx}"]`);
+        const titleEl = box.querySelector(`[data-tpl-title="${idx}"]`);
+        saveCb.addEventListener('change', () => titleEl.classList.toggle('hidden', !saveCb.checked));
+      });
+
+      submitBtn.addEventListener('click', () => {
+        errEl.classList.add('hidden');
+        const data = {};
+        const toSave = [];
+        for (let idx = 0; idx < form.fields.length; idx++) {
+          const f = form.fields[idx];
+          const raw = box.querySelector(`#mf-${idx}`).value;
+          if (f.type === 'lines') {
+            const lines = raw.split('\n').map((x) => x.trim()).filter(Boolean);
+            if (lines.length) data[f.key] = lines;
+            continue;
+          }
+          const v = raw.trim();
+          if (f.required && !v) {
+            errEl.textContent = `請填寫「${f.label}」`;
+            errEl.classList.remove('hidden');
+            return;
+          }
+          if (v) data[f.key] = v;
+          if (f.tpl && box.querySelector(`[data-tpl-save="${idx}"]`).checked) {
+            const title = box.querySelector(`[data-tpl-title="${idx}"]`).value.trim();
+            if (!v) {
+              errEl.textContent = `「${f.label}」是空的，不能存為常用回覆`;
+              errEl.classList.remove('hidden');
+              return;
+            }
+            if (!title) {
+              errEl.textContent = `請幫「${f.label}」的常用回覆取個短標題`;
+              errEl.classList.remove('hidden');
+              return;
+            }
+            toSave.push({ 類別: f.tpl, 標題: title, 內文: v });
+          }
+        }
+        withButtonLock(submitBtn, async () => {
+          if (form.photos && picked.length) {
+            const ids = await uploadPicked(picked, submitBtn, errEl);
+            if (!ids) return;
+            data['照片'] = ids;
+          }
+          submitBtn.textContent = '處理中…';
+          const res = await api({ action: 'act', id: c['單號'], '動作': actionName, '資料': data });
+          if (!res.ok) {
+            if (!res.handled) { errEl.textContent = res.message; errEl.classList.remove('hidden'); }
+            return;
+          }
+          // 存常用回覆（送出的是修改後的內容；失敗不影響動作本身）
+          for (const t of toSave) {
+            const r = await api(Object.assign({ action: 'template', op: 'save' }, t));
+            if (r.ok && r.template) state.templates.push(r.template);
+            else if (!r.ok) showToast('常用回覆沒存成功：' + (r.message || ''), 'error');
+          }
+          closeModal();
+          showToast(`已完成「${actionName}」${toSave.length ? `，並存了 ${toSave.length} 則常用回覆` : ''}`, 'success');
+          await navigateToCase(c['單號']);
+        }, '處理中…');
       });
     });
   }
@@ -1628,7 +2056,13 @@
       '結案': { cls: 'btn-success', label: '結案' },
       '轉客訂單': { cls: 'btn-primary', label: '轉客訂單' },
       '填客訂單號': { cls: 'btn-primary', label: c['關聯單號'] ? '更正客訂單號' : '填客訂單號' },
-      '修改基本資料': { cls: 'btn-outline', label: '修改基本資料' }
+      '修改基本資料': { cls: 'btn-outline', label: '修改基本資料' },
+      '答覆': { cls: 'btn-primary', label: '答覆' },
+      '待問廠商': { cls: 'btn-soft', label: '待問廠商' },
+      '已問廠商': { cls: 'btn-soft', label: '已問廠商' },
+      '記錄廠商回覆': { cls: 'btn-primary', label: '記錄廠商回覆' },
+      '退回補件': { cls: 'btn-outline', label: '退回補件' },
+      '作廢': { cls: 'btn-danger-outline', label: '作廢' }
     };
 
     const actionsHtml =
@@ -1919,6 +2353,7 @@
         ${latestMsgHtml}
         ${actionsHtml}
         ${responsesHtml}
+        ${renderVendorHtml(data.vendor)}
         ${contactsHtml}
 
         <div class="card">
@@ -1998,6 +2433,7 @@
         else if (act === '修改基本資料') openEditCaseModal(c);
         else if (act === '轉客訂單') openToOrderModal(c);
         else if (act === '填客訂單號') openOrderIdModal(c);
+        else if (MANAGER_ACTION_FORMS[act]) openManagerActionModal(c, act);
       });
     });
   }
