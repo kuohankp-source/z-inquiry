@@ -1416,3 +1416,12 @@ body.pe-open { overflow: hidden; }
 /* ===== 給廠商的圖片：預覽 ===== */
 .share-preview { max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .share-preview img { display: block; width: 100%; }
+
+/* ===== 分享到 LINE（規格 4.0b） ===== */
+.share-box { border-color: #86efac; }
+.share-line-name { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; margin-bottom: 8px; border-radius: 10px; background: #ecfdf3; border: 1px solid #86efac; font-size: 16px; }
+.share-after { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin: 8px 0; padding: 10px 14px; border-radius: 10px; background: var(--success-soft); border: 1px solid var(--success-border);
+  color: var(--success); font-weight: 700; }
+.share-footer { flex-wrap: wrap; }

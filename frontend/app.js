@@ -1596,6 +1596,13 @@
         }, '產生圖片中…');
       });
     });
+    container.querySelectorAll('[data-vendor-share]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = vendor[Number(btn.getAttribute('data-vendor-share'))];
+        if (!v) return;
+        openShareModal({ title: '分享給廠商', text: buildVendorText(c, v), photoIds: v['照片'] || [], filePrefix: c['單號'] + '_給廠商' });
+      });
+    });
     container.querySelectorAll('[data-vendor-dl]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const v = vendor[Number(btn.getAttribute('data-vendor-dl'))];
@@ -1615,6 +1622,190 @@
             showToast(e.message || '照片下載失敗', 'error');
           }
         }, '準備照片中…');
+      });
+    });
+  }
+
+  // ===== 分享到 LINE（規格 4.0b） =====
+  // LINE 不開放指定傳送對象：分享後停在 LINE「選擇對象」畫面，由店員選人；
+  // 傳給客人時顯示客人 LINE 名稱並可複製，方便在 LINE 搜尋欄貼上。
+
+  function lineShareUrl(text) {
+    return 'https://line.me/R/share?text=' + encodeURIComponent(text);
+  }
+
+  function caseStoreName(c) {
+    if (isManager()) return storeNameOf(c['店別']);
+    return (state.user && state.user.storeName) || storeNameOf(c['店別']) || '';
+  }
+
+  function buildConfirmText(c) {
+    const shop = state.options['店家名稱'] || '真田騎士用品';
+    const ending = state.options['確認訊息結尾'] || '我們會盡快為您確認，有結果會立即通知您，謝謝！';
+    const store = caseStoreName(c);
+    const lines = [
+      `${c['客人姓名'] || ''} 您好，這裡是${shop}${store ? ' ' + store + '店' : ''}。`,
+      '我們已收到您的詢問：',
+      `單號：${c['單號']}`
+    ];
+    if (c['詢問商品']) lines.push(`商品：${c['詢問商品']}`);
+    if (c['詢問內容']) lines.push(`內容：${c['詢問內容']}`);
+    lines.push(ending);
+    return lines.join('\n');
+  }
+
+  function buildReplyText(c) {
+    const opts = Array.isArray(c['本輪選項']) ? c['本輪選項'] : [];
+    let text = c['最新給客人的訊息'] || '';
+    if (opts.length) text += '\n\n請回覆您的選擇：\n' + opts.map((o, i) => `${i + 1}. ${o}`).join('\n');
+    return text + `\n\n（單號：${c['單號']}）`;
+  }
+
+  function buildVendorText(c, v) {
+    const lines = [`詢問單號 ${c['單號']}`];
+    if (c['詢問商品']) lines.push(`商品：${c['詢問商品']}`);
+    if (v['內容']) lines.push('', v['內容']);
+    return lines.join('\n');
+  }
+
+  /** 店長本輪答覆時附的照片 */
+  function replyPhotoIds(data) {
+    const c = data.case;
+    const round = Number(c['目前第幾輪'] || 1);
+    const ans = (data.history || []).filter((h) => h['動作'] === '答覆' && Number(h['第幾輪']) === round).pop();
+    return ans ? (ans['附加照片'] || []).slice() : [];
+  }
+
+  async function filesFromPhotoIds(ids, prefix) {
+    const files = [];
+    let i = 0;
+    for (const fid of ids) {
+      i += 1;
+      const blob = await (await fetch(await loadPhotoDataUrl(fid))).blob();
+      const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+      files.push(new File([blob], `${prefix}_${i}.${ext}`, { type: blob.type || 'image/jpeg' }));
+    }
+    return files;
+  }
+
+  /**
+   * 共用分享視窗。opts：{ title, text, photoIds, filePrefix, lineName, showLineName, recordContact:{c} }
+   * - 文字可先修改
+   * - 「分享到 LINE」一定要在按下的當下呼叫分享，所以照片先在背景準備好
+   */
+  function openShareModal(opts) {
+    const photoIds = opts.photoIds || [];
+    let files = photoIds.length ? null : [];
+    const canShareApi = Boolean(navigator.share);
+    openModal(`
+      <div class="modal-header">
+        <h3 class="modal-title">${escapeHtml(opts.title)}</h3>
+        <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
+      </div>
+      ${opts.showLineName ? (opts.lineName ? `
+        <div class="share-line-name">
+          <span>客人 LINE：<strong>${escapeHtml(opts.lineName)}</strong></span>
+          <button type="button" id="share-copy-name" class="btn btn-soft btn-sm">複製名稱</button>
+        </div>
+        <p class="form-hint" style="margin-top:0;">先按「複製名稱」，到 LINE 選擇對象畫面的搜尋欄長按「貼上」，確認是這位客人再送出。</p>`
+        : '<p class="form-hint" style="margin-top:0;">這張單沒有填客人的 LINE 名稱，請在 LINE 選擇對象時自行搜尋。</p>') : ''}
+      <div class="form-group">
+        <label class="form-label" for="share-text">要傳的文字（可以先修改）</label>
+        <textarea id="share-text" class="form-control" rows="8">${escapeHtml(opts.text)}</textarea>
+      </div>
+      ${photoIds.length ? `
+        <div class="form-group">
+          <label class="form-label">一起傳的照片（${photoIds.length} 張）</label>
+          <div class="photo-grid">${photoIds.map((fid) => `<div class="photo-thumb-card"><div class="pick-img" data-share-img="${escapeHtml(fid)}"><span>載入中…</span></div></div>`).join('')}</div>
+        </div>` : ''}
+      ${photoIds.length ? '<p class="form-hint">有些手機的 LINE 收照片時會丟掉文字；如果對方只收到照片，再按「只傳文字到 LINE」補上。</p>' : ''}
+      <div id="share-after" class="share-after hidden">
+        <span>已分享。要記錄為「Line 已傳送」嗎？</span>
+        <div class="draft-btns">
+          <button type="button" id="share-record" class="btn btn-success btn-sm">記錄</button>
+          <button type="button" id="share-norecord" class="btn btn-outline btn-sm">不用</button>
+        </div>
+      </div>
+      <div id="share-error" class="form-error hidden"></div>
+      <div class="modal-footer share-footer">
+        <button type="button" id="share-copy" class="btn btn-outline">複製文字</button>
+        <button type="button" id="share-line-text" class="btn btn-soft">只傳文字到 LINE</button>
+        ${canShareApi ? `<button type="button" id="share-native" class="btn btn-primary" ${photoIds.length ? 'disabled' : ''}>${photoIds.length ? '照片準備中…' : '分享到 LINE'}</button>` : ''}
+      </div>
+    `, (box) => {
+      const textEl = box.querySelector('#share-text');
+      const errEl = box.querySelector('#share-error');
+      const nativeBtn = box.querySelector('#share-native');
+      const after = box.querySelector('#share-after');
+      const showAfter = () => { if (opts.recordContact) after.classList.remove('hidden'); };
+
+      // 照片：縮圖＋背景準備好檔案
+      if (photoIds.length) {
+        photoIds.forEach(async (fid) => {
+          const slot = box.querySelector(`[data-share-img="${fid}"]`);
+          try {
+            slot.innerHTML = `<img src="${await loadPhotoDataUrl(fid)}" alt="照片" />`;
+          } catch (e) {
+            slot.innerHTML = '<span>載入失敗</span>';
+          }
+        });
+        filesFromPhotoIds(photoIds, opts.filePrefix || 'photo').then((f) => {
+          files = f;
+          if (nativeBtn && document.body.contains(nativeBtn)) {
+            nativeBtn.disabled = false;
+            nativeBtn.textContent = '分享到 LINE';
+          }
+        }).catch(() => {
+          files = [];
+          if (nativeBtn) { nativeBtn.disabled = false; nativeBtn.textContent = '分享到 LINE（不含照片）'; }
+        });
+      }
+
+      const nameBtn = box.querySelector('#share-copy-name');
+      if (nameBtn) nameBtn.addEventListener('click', async () => {
+        if (await copyText(opts.lineName)) { nameBtn.textContent = '已複製'; showToast('已複製客人 LINE 名稱', 'success'); }
+      });
+      box.querySelector('#share-copy').addEventListener('click', async () => {
+        if (await copyText(textEl.value)) showToast('已複製文字', 'success');
+        else showToast('複製失敗，請手動選取複製', 'error');
+      });
+      box.querySelector('#share-line-text').addEventListener('click', () => {
+        window.open(lineShareUrl(textEl.value), '_blank');
+        showAfter();
+      });
+      if (nativeBtn) nativeBtn.addEventListener('click', () => {
+        errEl.classList.add('hidden');
+        const payload = { text: textEl.value };
+        if (files && files.length) {
+          if (navigator.canShare && !navigator.canShare({ files })) {
+            errEl.textContent = '這台裝置不能分享照片，請改按「只傳文字到 LINE」，照片另外傳。';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          payload.files = files;
+        }
+        navigator.share(payload).then(showAfter).catch((e) => {
+          if (e && e.name === 'AbortError') return;
+          errEl.textContent = '這台裝置無法分享，請改按「只傳文字到 LINE」或「複製文字」。';
+          errEl.classList.remove('hidden');
+        });
+      });
+
+      // 分享給客人後，一鍵記錄聯絡
+      box.querySelector('#share-norecord').addEventListener('click', () => after.classList.add('hidden'));
+      box.querySelector('#share-record').addEventListener('click', (e) => {
+        const c = opts.recordContact && opts.recordContact.c;
+        if (!c) return;
+        withButtonLock(e.currentTarget, async () => {
+          const res = await api({ action: 'act', id: c['單號'], '動作': '記錄聯絡', '資料': { '管道': 'Line', '結果': '已傳送', '備註': '用系統分享傳給客人' } });
+          if (!res.ok) {
+            if (!res.handled) { errEl.textContent = res.message; errEl.classList.remove('hidden'); }
+            return;
+          }
+          closeModal();
+          showToast('已記錄：Line 已傳送', 'success');
+          await navigateToCase(c['單號']);
+        }, '記錄中…');
       });
     });
   }
@@ -1904,7 +2095,8 @@
             ${v['類型'] === '待問' || v['類型'] === '已問' || (v['照片'] || []).length ? `
               <div class="vendor-actions">
                 ${v['類型'] === '待問' || v['類型'] === '已問'
-                  ? `<button type="button" class="btn btn-primary btn-sm" data-vendor-img="${vi}">下載給廠商的圖片</button>` : ''}
+                  ? `<button type="button" class="btn btn-primary btn-sm" data-vendor-share="${vi}">分享給廠商（LINE）</button>
+                     <button type="button" class="btn btn-outline btn-sm" data-vendor-img="${vi}">下載給廠商的圖片</button>` : ''}
                 ${(v['照片'] || []).length
                   ? `<button type="button" class="btn btn-outline btn-sm" data-vendor-dl="${vi}">下載照片（${v['照片'].length}）</button>` : ''}
               </div>` : ''}
@@ -2685,7 +2877,10 @@
           state.createdCase = {
             id: actRes.id,
             summary: actRes.case,
-            tplNotice
+            tplNotice,
+            // 確認訊息用（規格 4.0b）
+            shareCase: { '單號': actRes.id, '店別': (state.user && state.user.store) || '', '客人姓名': name,
+              '詢問商品': product, '詢問內容': content, 'Line': line }
           };
           if (viewDraft) { await viewDraft.done(); viewDraft = null; }
           renderNewSuccessView();
@@ -2717,8 +2912,9 @@
           <p style="margin:6px 0 0; color:var(--text-muted);">請將下方單號告知客人或備註於聯絡紀錄</p>
           <div class="big-case-id mono">${escapeHtml(info.id)}</div>
 
-          <div style="margin-bottom:14px;">
+          <div style="margin-bottom:14px; display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
             <button type="button" id="copy-created-id-btn" class="btn btn-soft">複製單號</button>
+            ${info.shareCase ? '<button type="button" id="share-confirm-btn" class="btn btn-primary">傳確認訊息給客人</button>' : ''}
           </div>
 
           ${
@@ -2749,6 +2945,12 @@
         </div>
       </div>
     `;
+
+    const shareConfirmBtn = document.getElementById('share-confirm-btn');
+    if (shareConfirmBtn) shareConfirmBtn.addEventListener('click', () => openShareModal({
+      title: '傳確認訊息給客人', text: buildConfirmText(info.shareCase),
+      showLineName: true, lineName: info.shareCase['Line']
+    }));
 
     document.getElementById('copy-created-id-btn').addEventListener('click', async (e) => {
       const btn = e.currentTarget;
@@ -3060,6 +3262,17 @@
       `
       : '';
 
+    // 傳給客人（規格 4.0b）：門市（有「門市操作」）才有
+    const canShareToCustomer = (state.perms || []).includes('門市操作');
+    const customerShareHtml = canShareToCustomer ? `
+      <div class="card share-box">
+        <h2 class="card-title" style="margin-bottom:10px;">傳給客人（LINE）</h2>
+        <div class="action-bar">
+          <button type="button" id="share-confirm-detail" class="btn btn-outline btn-lg">傳確認訊息</button>
+          ${c['最新給客人的訊息'] ? '<button type="button" id="share-reply" class="btn btn-primary btn-lg">傳店長的回覆</button>' : ''}
+        </div>
+      </div>` : '';
+
     // 最新給客人的訊息區塊
     const latestMsgHtml = c['最新給客人的訊息']
       ? `
@@ -3189,6 +3402,7 @@
         </div>
 
         ${orderHtml}
+        ${customerShareHtml}
         ${latestMsgHtml}
         ${actionsHtml}
         ${responsesHtml}
@@ -3224,6 +3438,17 @@
         }
       });
     }
+
+    const shareConfirmDetail = document.getElementById('share-confirm-detail');
+    if (shareConfirmDetail) shareConfirmDetail.addEventListener('click', () => openShareModal({
+      title: '傳確認訊息給客人', text: buildConfirmText(c), showLineName: true, lineName: c['Line']
+    }));
+    const shareReply = document.getElementById('share-reply');
+    if (shareReply) shareReply.addEventListener('click', () => openShareModal({
+      title: '傳店長的回覆給客人', text: buildReplyText(c), photoIds: replyPhotoIds(data),
+      filePrefix: c['單號'] + '_回覆', showLineName: true, lineName: c['Line'],
+      recordContact: actions.includes('記錄聯絡') ? { c } : null
+    }));
 
     const copyOrderBtn = document.getElementById('copy-order-btn');
     if (copyOrderBtn) {
