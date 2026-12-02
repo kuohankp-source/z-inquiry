@@ -35,6 +35,7 @@
 
 ### 2.1 裝置
 - 裝置登記沿用「店面知識系統」：同網站（kuohankp-source.github.io）的 `localStorage['sanada_device_token']`。
+- 店面知識系統用 `JSON.stringify` 存，值的前後有引號（例 `"abc123"`）；Z 前台讀出後要 `JSON.parse` 拆掉引號（後端也會再拆一次）。
 - **Z 前台只讀、不寫、不刪這個值。** 沒有這個值，或後端回 `device_invalid` 時，顯示：
   「這台裝置還沒登記。請先打開店面知識系統（https://kuohankp-source.github.io/knowledge/）輸入裝置碼登記，再回來這裡。」
 
