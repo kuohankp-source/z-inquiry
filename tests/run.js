@@ -59,7 +59,7 @@ test('權限表初始勾法', () => {
   const store = memoryStore(Z);
   const p = store.table('權限');
   eq(Z.Z_can(p, '門市', '門市操作'), true);
-  eq(Z.Z_can(p, '店長', '門市操作'), false);
+  eq(Z.Z_can(p, '店長', '門市操作'), true, '店長到店值班也能建檔與處理門市動作（2026-12-03）');
   eq(Z.Z_can(p, '店長', '答覆'), true);
   eq(Z.Z_can(p, '門市', '看廠商細節'), false);
   eq(Z.Z_can(p, '店長', '管理系統設定'), false);

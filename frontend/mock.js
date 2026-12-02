@@ -664,7 +664,7 @@
           role: '店長',
           store: 'S',
           storeName: '中友',
-          perms: ['修改基本資料', '管理常用提問', '轉客訂單', '看三店案件', '看廠商細節', '問廠商', '退回補件', '答覆',
+          perms: ['門市操作', '修改基本資料', '管理常用提問', '轉客訂單', '看三店案件', '看廠商細節', '問廠商', '退回補件', '答覆',
             '作廢', '管理常用回覆', '看老闆面板', '回報問題清單', '管理聯絡規則假日']
         }
       },
@@ -684,6 +684,23 @@
 
   let db = createInitialState();
 
+  /** 模擬一張已封存的舊單（結案超過 60 天）：查詢勾「包含已結案與舊案」才找得到，打開唯讀 */
+  function addArchivedSample(state) {
+    const base = state.cases.find((c) => c['單號'] === 'QS26120101');
+    if (!base) return;
+    const old = JSON.parse(JSON.stringify(base));
+    old['單號'] = 'QS26090301';
+    old['客人姓名'] = '林志豪';
+    old['電話'] = '0933221100';
+    old['詢問商品'] = 'SHOEI GT-Air 3 內襯';
+    old['建檔時間'] = offsetISO(-60 * 24 * 91);
+    old['結案時間'] = offsetISO(-60 * 24 * 88);
+    old['_archived'] = true;
+    (old.history || []).forEach((h) => { h['時間'] = offsetISO(-60 * 24 * 90); });
+    state.cases.push(old);
+  }
+  addArchivedSample(db);
+
   function clone(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
@@ -697,6 +714,7 @@
       '電話': c['電話'],
       '詢問商品': c['詢問商品'] || '',
       '目前狀態': c['目前狀態'],
+      ...(c['_archived'] ? { '已封存': true } : {}),
       '目前第幾輪': c['目前第幾輪'],
       '到期時間': c['到期時間'] || '',
       '下次聯絡時間': c['下次聯絡時間'] || '',
@@ -784,6 +802,7 @@
   }
 
   const MGR_STATES = ['待店長處理', '待詢問廠商', '等廠商回覆'];
+  const STORE_TODO_STATES = ['待補件', '待聯絡客人', '聯絡中', '客人已回應'];
 
   function isMgr(user) {
     return Boolean(user && (user.perms || []).includes('看三店案件'));
@@ -1028,6 +1047,7 @@
             todos: sortCases(open.filter((c) => MGR_STATES.includes(c['目前狀態']))).map(toSummary),
             hints: sortCases(open.filter((c) => c['目前狀態'] === '客人已回應')).map(toSummary),
             board: sortCases(open).map(toSummary),
+            storeTodos: sortCases(open.filter((c) => STORE_TODO_STATES.includes(c['目前狀態']))).map(toSummary),
             stores: clone(db.stores),
             templates: sortedTemplates,
             options: clone(db.options)
@@ -1052,7 +1072,7 @@
         const matched = db.cases
           .filter((c) => {
             if (!isMgr(auth.user) && c['店別'] !== auth.user.store) return false;
-            if (!includeClosed && c['目前狀態'] === '結案') return false;
+            if (!includeClosed && (c['目前狀態'] === '結案' || c['_archived'])) return false;
             if (!q) return true;
             const hay = [
               c['單號'],
@@ -1087,14 +1107,14 @@
           history: clone(found.history || []),
           contacts: clone(found.contacts || []),
           responses: clone(found.responses || []),
-          actions: computeActions(found, auth.user)
+          actions: found['_archived'] ? [] : computeActions(found, auth.user)
         };
         if (!isMgr(auth.user) && found['店別'] !== auth.user.store) {
           return { ok: false, error: 'forbidden', message: '只能看本店案件' };
         }
         if (found['結案類型'] === '轉客訂單') detailRes.orderDraft = buildOrderDraft(found);
         if ((auth.user.perms || []).includes('看廠商細節')) detailRes.vendor = clone(found.vendor || []);
-        detailRes.editable = editRules(found, auth.user);
+        detailRes.editable = found['_archived'] ? { history: [], vendor: [], photos: false } : editRules(found, auth.user);
         // 舊版本只給後台；門市只看到「已修改」次數與最新內容
         detailRes.history.forEach((h) => {
           h['已修改'] = (h['修改紀錄'] || []).length;
@@ -1281,10 +1301,12 @@
           }
 
           const seqStr = String(db.caseSeq++).padStart(2, '0');
-          const id = 'Q' + auth.user.store + formatYYMMDD(new Date()) + seqStr;
+          const caseStore = auth.user.store || String(data['店別'] || '');
+          if (!caseStore) return { ok: false, error: 'invalid', message: '建檔需要店別' };
+          const id = 'Q' + caseStore + formatYYMMDD(new Date()) + seqStr;
           const newCase = {
             '單號': id,
-            '店別': auth.user.store,
+            '店別': caseStore,
             '是否測試單': Boolean(data['是否測試單']),
             '客人姓名': name,
             '電話': phone,
@@ -1623,6 +1645,7 @@
     },
     reset: function () {
       db = createInitialState();
+      addArchivedSample(db);
     }
   };
 })(window);

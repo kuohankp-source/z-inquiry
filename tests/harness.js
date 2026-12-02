@@ -40,7 +40,21 @@ function memoryStore(Z, overrides) {
     settings: () => Object.fromEntries(tables['系統設定'].map(r => [r['設定名稱'], r['值']])),
     table: name => tables[name],
     getCase: id => { const c = cases.find(x => x['單號'] === id); return c ? Object.assign({}, c) : null; },
-    caseIdsWithPrefix: p => cases.map(c => c['單號']).filter(id => id.indexOf(p) === 0),
+    caseIdsWithPrefix: p => cases.concat(tables['封存_案件']).map(c => c['單號']).filter(id => id.indexOf(p) === 0),
+    archiveCases: ids => {
+      const set = new Set(ids.map(String));
+      const moved = {};
+      Z.Z_ARCHIVE_TABLES.forEach(name => {
+        const src = tables[name], dst = tables[Z.Z_ARCHIVE_PREFIX + name];
+        const have = new Set(dst.map(r => String(r['單號'])));
+        const keep = src.filter(r => !set.has(String(r['單號'])));
+        const move = src.filter(r => set.has(String(r['單號'])));
+        move.forEach(r => { if (!have.has(String(r['單號']))) dst.push(r); });
+        src.length = 0; keep.forEach(r => src.push(r));
+        moved[name] = move.length;
+      });
+      return moved;
+    },
     insertCase: o => cases.push(Object.assign({}, o)),
     updateCase: o => { const i = cases.findIndex(x => x['單號'] === o['單號']); cases[i] = Object.assign({}, o); },
     append: (name, o) => tables[name].push(Object.assign({}, o)),
