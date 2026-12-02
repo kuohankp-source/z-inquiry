@@ -1074,7 +1074,6 @@
                 autocapitalize="characters"
                 placeholder="例如：A01"
                 required
-                ${isUnboundStore ? 'disabled' : ''}
               />
             </div>
 
@@ -1090,7 +1089,6 @@
                 autocomplete="current-password"
                 placeholder="請輸入數字密碼"
                 required
-                ${isUnboundStore ? 'disabled' : ''}
               />
             </div>
 
@@ -1101,7 +1099,6 @@
               id="login-submit-btn"
               class="btn btn-primary btn-lg btn-block"
               style="margin-top:16px;"
-              ${isUnboundStore ? 'disabled' : ''}
             >
               登入
             </button>
@@ -1131,7 +1128,8 @@
     const pwdInput = document.getElementById('login-password');
     const submitBtn = document.getElementById('login-submit-btn');
 
-    if (!isUnboundStore && codeInput) {
+    // 沒綁門市的裝置（店長、老闆用）也可以輸入；門市同事在這種裝置登入時後端會擋下並說明
+    if (codeInput) {
       codeInput.focus();
     }
 
@@ -4396,6 +4394,8 @@
       const params = new URLSearchParams(location.search);
       if (params.get('mockDevice') === '1') {
         state.mockDeviceToken = 'mock_zhongyou_tablet';
+      } else if (params.get('mockDevice') === 'boss') {
+        state.mockDeviceToken = 'mock_boss_device'; // 沒綁門市的裝置（店長、老闆用）
       }
     }
 
