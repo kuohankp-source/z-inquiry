@@ -846,6 +846,8 @@
         ctx.translate(r.width, 0);
         ctx.rotate(Math.PI / 2);
         ctx.drawImage(work, 0, 0);
+        // 轉完要把畫布的方向設定歸零，否則之後畫線、框選、上一步都會被多轉一次
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
         work = r;
         paint();
       });
