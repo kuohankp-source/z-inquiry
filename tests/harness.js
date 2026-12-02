@@ -47,6 +47,11 @@ function memoryStore(Z, overrides) {
     contactRecords: (id, round) => tables['聯絡客人紀錄'].filter(r => r['單號'] === id && Number(r['第幾輪']) === Number(round)),
     openCases: () => cases.filter(c => c['目前狀態'] !== '結案'),
     allCases: () => cases.slice(),
+    updateNthFor: (name, id, n, patch) => {
+      const row = tables[name].filter(r => String(r['單號']) === String(id))[Number(n)];
+      if (!row) throw new Error('找不到 ' + name + ' 第 ' + (Number(n) + 1) + ' 筆');
+      Object.assign(row, patch);
+    },
     updateRow: (name, keyCol, keyVal, patch) => {
       const row = tables[name].find(r => String(r[keyCol]) === String(keyVal));
       if (!row) throw new Error('找不到 ' + keyCol + '＝' + keyVal);

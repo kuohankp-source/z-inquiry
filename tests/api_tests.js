@@ -260,6 +260,84 @@ module.exports = function (Z) {
     eq(call(env, { action: 'home', session: boss }).options.廠商照片上限, 8);
   });
 
+  // ───── 修改已送出的內容（規格 3.2.1） ─────
+  const edit = (env, session, id, 目標, 序號, 資料) => call(env, { action: 'edit', session, id, 目標, 序號, 資料 });
+
+  test('API 修改廠商紀錄：結案前可改，舊版本留著、門市看不到', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    const f = call(env, { action: 'case', session: boss, id }).case.照片[0];
+    call(env, { action: 'act', session: boss, id, 動作: '待問廠商', 資料: { 廠商: 'Arai', 內容: '問交期', 照片: [f] } });
+    eq(JSON.stringify(call(env, { action: 'case', session: boss, id }).editable.vendor), '[0]');
+    const nf = call(env, { action: 'upload', session: boss, mimeType: 'image/jpeg', data: 'NNNN' }).fileId;
+    edit(env, boss, id, '廠商紀錄', 0, { 廠商: 'Arai 總代理', 內容: '問交期與價格', 照片: [nf] });
+    const d = call(env, { action: 'case', session: boss, id });
+    eq(d.vendor[0].內容, '問交期與價格'); eq(d.vendor[0].已修改, 1);
+    eq(d.vendor[0].修改紀錄[0].舊.內容, '問交期'); eq(d.vendor[0].修改紀錄[0].人員代碼, 'S');
+    eq(call(env, { action: 'photo', session: boss, fileId: f }).mimeType, 'image/jpeg', '舊版本照片後台仍看得到');
+    eq(d.history.pop().動作, '修改廠商紀錄');
+    const ds = call(env, { action: 'case', session: s, id });
+    assert.ok(JSON.stringify(ds).indexOf('問交期與價格') < 0, '門市看不到廠商內容');
+    eq(ds.editable.vendor.length, 0);
+    fails(env, { action: 'edit', session: s, id, 目標: '廠商紀錄', 序號: 0, 資料: { 內容: 'x' } }, 'invalid');
+    fails(env, { action: 'edit', session: boss, id, 目標: '廠商紀錄', 序號: 0, 資料: { 廠商: 'Arai 總代理', 內容: '問交期與價格', 照片: [nf] } }, 'invalid');
+    call(env, { action: 'act', session: boss, id, 動作: '作廢', 資料: { 內部說明: 'x' } });
+    fails(env, { action: 'edit', session: boss, id, 目標: '廠商紀錄', 序號: 0, 資料: { 內容: 'y' } }, 'invalid');
+  });
+  test('API 修改答覆：門市還沒聯絡前可改，更新給客人的訊息；聯絡後不能改', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    call(env, { action: 'act', session: boss, id, 動作: '答覆', 資料: { 內部說明: '有貨', 給客人的訊息: '您好，有貨' } });
+    let d = call(env, { action: 'case', session: boss, id });
+    const n = d.history.findIndex(h => h.動作 === '答覆');
+    eq(JSON.stringify(d.editable.history), JSON.stringify([n]));
+    fails(env, { action: 'edit', session: s, id, 目標: '處理紀錄', 序號: n, 資料: { 內部說明: 'x', 給客人的訊息: 'y' } }, 'invalid');
+    edit(env, boss, id, '處理紀錄', n, { 內部說明: '有貨，L 號', 給客人的訊息: '您好，L 號有貨', 選項: ['黑', '白'] });
+    const ds = call(env, { action: 'case', session: s, id });
+    eq(ds.case.最新給客人的訊息, '您好，L 號有貨');
+    eq(JSON.stringify(ds.case.本輪選項), '["黑","白"]');
+    eq(ds.history[n].已修改, 1);
+    eq(ds.history[n].修改紀錄, undefined, '門市看不到舊版本');
+    eq(call(env, { action: 'case', session: boss, id }).history[n].修改紀錄[0].舊.給客人的訊息, '您好，有貨');
+    call(env, { action: 'act', session: s, id, 動作: '記錄聯絡', 資料: { 管道: 'Line', 結果: '已傳送' } });
+    eq(call(env, { action: 'case', session: boss, id }).editable.history.length, 0);
+    fails(env, { action: 'edit', session: boss, id, 目標: '處理紀錄', 序號: n, 資料: { 內部說明: 'z', 給客人的訊息: 'z' } }, 'invalid');
+  });
+  test('API 修改退回補件與補件說明：只在下一步還沒動之前', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    call(env, { action: 'act', session: boss, id, 動作: '退回補件', 資料: { 內部說明: '補拍內標' } });
+    let d = call(env, { action: 'case', session: boss, id });
+    const n = d.history.length - 1;
+    eq(JSON.stringify(d.editable.history), JSON.stringify([n]));
+    edit(env, boss, id, '處理紀錄', n, { 內部說明: '補拍內標和側面' });
+    // 修改之後仍可再改（修改紀錄不算新的動作）
+    eq(JSON.stringify(call(env, { action: 'case', session: boss, id }).editable.history), JSON.stringify([n]));
+    call(env, { action: 'act', session: s, id, 動作: '補件完成', 資料: { 內部說明: '已補拍' } });
+    d = call(env, { action: 'case', session: s, id });
+    const m = d.history.length - 1;
+    eq(JSON.stringify(d.editable.history), JSON.stringify([m]), '門市可改補件說明');
+    edit(env, s, id, '處理紀錄', m, { 內部說明: '已補拍內標' });
+    eq(call(env, { action: 'case', session: s, id }).history[m].內部說明, '已補拍內標');
+    call(env, { action: 'act', session: boss, id, 動作: '答覆', 資料: { 內部說明: 'ok', 給客人的訊息: 'x' } });
+    fails(env, { action: 'edit', session: s, id, 目標: '處理紀錄', 序號: m, 資料: { 內部說明: '再改' } }, 'invalid');
+  });
+  test('API 門市補加與移除照片：至少留 1 張；移除的後台看得到、門市看不到', () => {
+    const { env, s, boss } = setup();
+    const id = create(env, s).id;
+    const first = call(env, { action: 'case', session: s, id }).case.照片[0];
+    const add = call(env, { action: 'upload', session: s, mimeType: 'image/jpeg', data: 'PPPP' }).fileId;
+    edit(env, s, id, '照片', 0, { 加: [add], 移除: [first] });
+    const ds = call(env, { action: 'case', session: s, id });
+    eq(JSON.stringify(ds.case.照片), JSON.stringify([add]));
+    fails(env, { action: 'photo', session: s, fileId: first }, 'forbidden');
+    assert.ok(ds.history.every(h => h.附加照片.indexOf(first) < 0), '門市的紀錄裡也不顯示移除的照片');
+    eq(call(env, { action: 'photo', session: boss, fileId: first }).mimeType, 'image/jpeg');
+    eq(JSON.stringify(call(env, { action: 'case', session: boss, id }).case.已移除照片), JSON.stringify([first]));
+    fails(env, { action: 'edit', session: s, id, 目標: '照片', 序號: 0, 資料: { 移除: [add] } }, 'invalid');
+    eq(ds.history.pop().動作, '修改照片');
+  });
+
   test('API 待辦排序：逾時優先', () => {
     const { env, s, boss } = setup();
     const a = create(env, s).id, b = create(env, s).id;
