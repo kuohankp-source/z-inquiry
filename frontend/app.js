@@ -361,6 +361,272 @@
     }
   }
 
+  // ===== 輸入草稿暫存（規格 4.0a） =====
+  // 存在這台裝置的 IndexedDB（照片也存），跟著人員代碼走；送出成功才清掉，保留 3 天。
+  // sessionStorage 記住「正在填的表單」，頁面被手機重新整理後登入回來自動回到那個畫面。
+
+  const DRAFT_DB = 'z-drafts';
+  const DRAFT_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+  const ACTIVE_DRAFT_KEY = 'z_active_draft';
+  let draftDbPromise = null;
+  let nextDraftDesc = null;      // 開視窗前設定，openModal 讀走
+  let modalDraft = null;         // 目前視窗的草稿控制器
+  let viewDraft = null;          // 新增詢問單畫面的草稿控制器
+
+  function draftDb() {
+    if (!draftDbPromise) {
+      draftDbPromise = new Promise((resolve, reject) => {
+        if (!window.indexedDB) { reject(new Error('no indexedDB')); return; }
+        const req = indexedDB.open(DRAFT_DB, 1);
+        req.onupgradeneeded = () => { req.result.createObjectStore('drafts', { keyPath: 'key' }); };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    return draftDbPromise;
+  }
+
+  async function draftTx(mode, fn) {
+    try {
+      const db = await draftDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('drafts', mode);
+        const out = fn(tx.objectStore('drafts'));
+        tx.oncomplete = () => resolve(out && 'result' in out ? out.result : undefined);
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (e) {
+      return undefined; // 不支援或空間不足：不影響正常操作
+    }
+  }
+
+  const draftGet = (key) => draftTx('readonly', (st) => st.get(key));
+  const draftPut = (rec) => draftTx('readwrite', (st) => st.put(rec));
+  const draftDelete = (key) => draftTx('readwrite', (st) => st.delete(key));
+  const draftAll = () => draftTx('readonly', (st) => st.getAll());
+
+  function draftKeyOf(desc) {
+    const user = (state.user && state.user.code) || '';
+    const edit = desc.edit ? `|${desc.edit['目標']}#${desc.edit['序號']}` : '';
+    return `${user}|${desc.type}|${desc.caseId || ''}|${desc.action || ''}${edit}`;
+  }
+
+  async function myDrafts() {
+    const user = (state.user && state.user.code) || '';
+    const all = (await draftAll()) || [];
+    const now = Date.now();
+    const mine = [];
+    for (const d of all) {
+      if (now - (d.savedAt || 0) > DRAFT_TTL_MS) { draftDelete(d.key); continue; }
+      if (d.user === user) mine.push(d);
+    }
+    return mine.sort((a, b) => b.savedAt - a.savedAt);
+  }
+
+  function setActiveDraft(desc) {
+    try { sessionStorage.setItem(ACTIVE_DRAFT_KEY, JSON.stringify(desc)); } catch (e) { /* 忽略 */ }
+  }
+
+  function getActiveDraft() {
+    try { return JSON.parse(sessionStorage.getItem(ACTIVE_DRAFT_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  /** 使用者自己離開（按取消、關閉、返回）才清掉「正在填」；被登出、重新整理不清 */
+  function clearActiveDraft(layer) {
+    const a = getActiveDraft();
+    if (a && (!layer || a.layer === layer)) {
+      try { sessionStorage.removeItem(ACTIVE_DRAFT_KEY); } catch (e) { /* 忽略 */ }
+    }
+  }
+
+  function draftControlKey(el) {
+    if (el.id) return '#' + el.id;
+    for (const a of Array.from(el.attributes)) {
+      if (a.name.indexOf('data-') === 0) return `[${a.name}="${a.value}"]`;
+    }
+    return '';
+  }
+
+  function draftControls(container) {
+    return Array.from(container.querySelectorAll('input, textarea, select'))
+      .filter((el) => el.type !== 'file' && el.type !== 'button' && el.type !== 'submit' && draftControlKey(el));
+  }
+
+  /**
+   * 把一個表單接上草稿。desc：{ type, layer:'modal'|'view', caseId, action, title, edit, ... }
+   * photoHook：{ get: () => 照片陣列, set: (陣列) => 放回並重畫 }（沒有照片可省略）
+   */
+  function attachDraft(container, desc, photoHook) {
+    if (!state.user) return null;
+    const key = draftKeyOf(desc);
+    let timer = null;
+    let alive = true;
+    let restoring = false;
+
+    const ctrl = {
+      key,
+      async save() {
+        if (!alive || restoring) return;
+        const fields = {};
+        let hasText = false;
+        draftControls(container).forEach((el) => {
+          const k = draftControlKey(el);
+          if (el.type === 'checkbox') fields[k] = { c: el.checked };
+          else {
+            fields[k] = { v: el.value };
+            if (String(el.value).trim()) hasText = true;
+          }
+        });
+        const photos = photoHook ? (photoHook.get() || []).map((p) => ({
+          mimeType: p.mimeType, base64: p.base64, dataUrl: p.dataUrl, width: p.width, height: p.height,
+          bytes: p.bytes, fileId: p.fileId || null })) : [];
+        if (!hasText && !photos.length) { await draftDelete(key); return; }
+        await draftPut({ key, user: state.user.code, desc, title: desc.title || '', caseId: desc.caseId || '',
+          savedAt: Date.now(), fields, photos });
+      },
+      schedule() {
+        if (!alive || restoring) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => ctrl.save(), 400);
+      },
+      flush() { clearTimeout(timer); return ctrl.save(); },
+      async done() { alive = false; clearTimeout(timer); await draftDelete(key); clearActiveDraft(desc.layer); },
+      stop() { alive = false; clearTimeout(timer); }
+    };
+
+    container.addEventListener('input', ctrl.schedule);
+    container.addEventListener('change', ctrl.schedule);
+    // 照片變動（縮圖增減）也存
+    const photoObserver = new MutationObserver(() => ctrl.schedule());
+    photoObserver.observe(container, { childList: true, subtree: true });
+    setActiveDraft(desc);
+
+    // 帶回上次沒送出的內容
+    draftGet(key).then((rec) => {
+      if (!alive || !rec || Date.now() - rec.savedAt > DRAFT_TTL_MS) return;
+      restoring = true;
+      Object.keys(rec.fields || {}).forEach((k) => {
+        let el = null;
+        try { el = container.querySelector(k); } catch (e) { el = null; }
+        if (!el) return;
+        const f = rec.fields[k];
+        if ('c' in f) {
+          if (el.checked !== f.c) { el.checked = f.c; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        } else if (el.value !== f.v) {
+          el.value = f.v;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          if (el.tagName === 'SELECT') el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+      if (photoHook && rec.photos && rec.photos.length) photoHook.set(rec.photos.map((p) => Object.assign({}, p)));
+      restoring = false;
+      const note = document.createElement('div');
+      note.className = 'draft-note';
+      note.innerHTML = `<span>已帶回剛才沒送出的內容（${escapeHtml(formatTWTime(new Date(rec.savedAt).toISOString()))}）</span>
+        <button type="button" class="btn btn-outline btn-sm">清除重填</button>`;
+      note.querySelector('button').addEventListener('click', async () => {
+        await draftDelete(key);
+        ctrl.stop();
+        // 重新打開同一個畫面＝空白表單
+        if (desc.layer === 'view') renderNewCaseView();
+        else { closeModal(); resumeDraftDesc(desc, true); }
+      });
+      const anchor = container.querySelector('.modal-header') || container.querySelector('.detail-topbar');
+      if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(note, anchor.nextSibling);
+      else container.prepend(note);
+    });
+
+    // 切到別的 App 前先存
+    const onHide = () => { if (document.visibilityState === 'hidden') ctrl.flush(); };
+    document.addEventListener('visibilitychange', onHide);
+    const cleanup = () => {
+      photoObserver.disconnect();
+      document.removeEventListener('visibilitychange', onHide);
+      container.removeEventListener('input', ctrl.schedule);
+      container.removeEventListener('change', ctrl.schedule);
+    };
+    const origStop = ctrl.stop;
+    ctrl.stop = () => { origStop(); cleanup(); };
+    const origDone = ctrl.done;
+    ctrl.done = async () => { cleanup(); await origDone(); };
+    return ctrl;
+  }
+
+  /** 送出成功：清掉目前視窗的草稿 */
+  function finishModalDraft() {
+    if (modalDraft) { modalDraft.done(); modalDraft = null; }
+  }
+
+  /** 依草稿描述重新打開那個畫面（自動回到原畫面、首頁「繼續」、清除重填共用） */
+  async function resumeDraftDesc(desc, keepCase) {
+    if (!desc) return;
+    if (desc.type === 'new') { renderNewCaseView(); return; }
+    if (desc.type === 'report') { openReportModal(); return; }
+    if (!desc.caseId) return;
+    if (!keepCase || !state.currentCaseData || state.currentCaseData.case['單號'] !== desc.caseId) {
+      await navigateToCase(desc.caseId);
+    }
+    const data = state.currentCaseData;
+    if (!data || !data.case || data.case['單號'] !== desc.caseId) return;
+    const c = data.case;
+    switch (desc.type) {
+      case 'mgr': openManagerActionModal(c, desc.action, desc.edit || undefined); break;
+      case 'note': openNotePhotoModal(c, desc.action, desc.label, desc.placeholder); break;
+      case 'contact': openContactModal(c); break;
+      case 'close': openCloseCaseModal(c); break;
+      case 'editcase': openEditCaseModal(c); break;
+      case 'photos': openPhotoManageModal(c); break;
+      case 'orderid': openOrderIdModal(c); break;
+      default: break;
+    }
+  }
+
+  /** 首頁：還沒送出的草稿清單 */
+  async function renderDraftList() {
+    const slot = document.getElementById('draft-list');
+    if (!slot) return;
+    const list = await myDrafts();
+    if (!document.body.contains(slot)) return;
+    if (!list.length) { slot.innerHTML = ''; return; }
+    slot.innerHTML = `
+      <div class="card draft-box">
+        <h2 class="card-title">還沒送出的草稿（${list.length}）</h2>
+        ${list.map((d, i) => `
+          <div class="draft-item">
+            <div class="draft-info">
+              <strong>${escapeHtml(d.title || '草稿')}</strong>
+              ${d.caseId ? `<span class="mono">${escapeHtml(d.caseId)}</span>` : ''}
+              <span class="draft-time">${escapeHtml(formatTWTime(new Date(d.savedAt).toISOString()))}${d.photos && d.photos.length ? `・照片 ${d.photos.length} 張` : ''}</span>
+            </div>
+            <div class="draft-btns">
+              <button type="button" class="btn btn-primary btn-sm" data-draft-go="${i}">繼續</button>
+              <button type="button" class="btn btn-outline btn-sm" data-draft-del="${i}">刪除</button>
+            </div>
+          </div>`).join('')}
+      </div>`;
+    slot.querySelectorAll('[data-draft-go]').forEach((b) => b.addEventListener('click', () => {
+      const d = list[Number(b.getAttribute('data-draft-go'))];
+      state.backTarget = 'home';
+      resumeDraftDesc(d.desc);
+    }));
+    slot.querySelectorAll('[data-draft-del]').forEach((b) => b.addEventListener('click', async () => {
+      const d = list[Number(b.getAttribute('data-draft-del'))];
+      if (!window.confirm(`確定刪除「${d.title || '草稿'}」${d.caseId ? '（' + d.caseId + '）' : ''}的草稿？刪除後無法復原。`)) return;
+      await draftDelete(d.key);
+      renderDraftList();
+    }));
+  }
+
+  /** 登入後：剛才有正在填的表單（頁面被重新整理）→ 自動回去 */
+  async function resumeActiveDraft() {
+    const a = getActiveDraft();
+    if (!a || !state.user) return false;
+    const rec = await draftGet(draftKeyOf(a));
+    if (!rec) { clearActiveDraft(); return false; }
+    await resumeDraftDesc(a);
+    return true;
+  }
+
   // ===== 照片：讀檔 → 編輯（畫線、框選、轉向）→ 壓縮（長邊 1280px、JPEG 品質 0.75） =====
   // 規格 4.0：只存編輯後的那張；取消編輯＝不加這張照片（回傳 null）。
 
@@ -625,16 +891,29 @@
   // ===== 通用 Modal 與燈箱 =====
 
   function openModal(html, onReady) {
+    const desc = nextDraftDesc;
+    nextDraftDesc = null;
+    if (modalDraft) { modalDraft.flush(); modalDraft.stop(); modalDraft = null; }
+    elModalBox._draftPhotos = null;
     elModalBox.innerHTML = html;
     elModalRoot.classList.remove('hidden');
     const closeBtns = elModalBox.querySelectorAll('[data-close-modal]');
-    closeBtns.forEach((b) => b.addEventListener('click', closeModal));
+    closeBtns.forEach((b) => b.addEventListener('click', dismissModal));
     if (onReady) onReady(elModalBox);
+    if (desc) modalDraft = attachDraft(elModalBox, Object.assign({ layer: 'modal' }, desc), elModalBox._draftPhotos);
   }
 
+  /** 關閉視窗：還沒送出的內容先存成草稿 */
   function closeModal() {
+    if (modalDraft) { modalDraft.flush(); modalDraft.stop(); modalDraft = null; }
     elModalRoot.classList.add('hidden');
     elModalBox.innerHTML = '';
+  }
+
+  /** 使用者自己關掉視窗（取消、✕、點背景、Esc） */
+  function dismissModal() {
+    clearActiveDraft('modal');
+    closeModal();
   }
 
   function openLightbox(src) {
@@ -920,6 +1199,7 @@
   // ===== 畫面 2：待辦面板（首頁，呼叫一次 home） =====
 
   async function navigateToHome() {
+    if (viewDraft) { viewDraft.flush(); viewDraft.stop(); viewDraft = null; }
     state.view = 'home';
     state.currentCaseId = '';
     state.backTarget = 'home';
@@ -959,6 +1239,7 @@
     // Discord 通知的單號連結（#/case/單號）：登入後直接打開那張單
     const deepId = takeDeepLinkCaseId();
     if (deepId) await navigateToCase(deepId);
+    else await resumeActiveDraft();
   }
 
   /** 讀出網址 #/case/單號 並清掉，避免重新整理後又跳一次 */
@@ -1071,6 +1352,8 @@
         <button type="button" id="btn-refresh-home" class="btn btn-outline btn-lg">重新整理</button>
       </div>
 
+      <div id="draft-list"></div>
+
       <div class="summary-strip">
         <div class="summary-pill">
           <span>待辦總數</span>
@@ -1087,6 +1370,7 @@
 
     document.getElementById('btn-new-case').addEventListener('click', renderNewCaseView);
     document.getElementById('btn-go-search').addEventListener('click', renderSearchView);
+    renderDraftList();
     document.getElementById('btn-refresh-home').addEventListener('click', (e) => {
       withButtonLock(e.currentTarget, navigateToHome, '載入中…');
     });
@@ -1244,17 +1528,36 @@
     return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
   }
 
-  /** 手機平板：叫出分享（可存到相簿或直接傳 Line）；電腦：直接下載 */
-  async function saveFiles(files) {
-    const touch = (navigator.maxTouchPoints || 0) > 0;
-    if (touch && navigator.canShare && navigator.canShare({ files })) {
-      try {
-        await navigator.share({ files });
-        return;
-      } catch (e) {
-        if (e && e.name === 'AbortError') return;
-      }
-    }
+  /**
+   * 圖片準備好之後的視窗：預覽＋「分享給廠商」＋「下載」。
+   * 分享一定要在使用者按下按鈕的當下呼叫，所以不能在產生圖片後自動分享。
+   */
+  function openFilesReadyModal(files, title, previewUrl) {
+    const canShare = Boolean(navigator.canShare && navigator.share && navigator.canShare({ files }));
+    openModal(`
+      <div class="modal-header">
+        <h3 class="modal-title">${escapeHtml(title)}</h3>
+        <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
+      </div>
+      ${previewUrl ? `<div class="share-preview"><img src="${previewUrl}" alt="預覽" /></div>` : ''}
+      <p class="form-hint">${files.length} 個檔案：${files.map((f) => escapeHtml(f.name)).join('、')}</p>
+      ${canShare ? '<p class="form-hint">按「分享給廠商」可以直接選 Line 傳送，或選「儲存影像」存到相簿。</p>' : ''}
+      <div class="modal-footer">
+        <button type="button" id="files-dl" class="btn ${canShare ? 'btn-outline' : 'btn-primary'}">下載</button>
+        ${canShare ? '<button type="button" id="files-share" class="btn btn-primary">分享給廠商</button>' : ''}
+      </div>
+    `, (box) => {
+      box.querySelector('#files-dl').addEventListener('click', () => downloadFiles(files));
+      const sb = box.querySelector('#files-share');
+      if (sb) sb.addEventListener('click', () => {
+        navigator.share({ files }).catch((e) => {
+          if (e && e.name !== 'AbortError') showToast('這台裝置無法分享，請改按「下載」', 'error');
+        });
+      });
+    });
+  }
+
+  async function downloadFiles(files) {
     for (const f of files) {
       const url = URL.createObjectURL(f);
       const a = document.createElement('a');
@@ -1281,8 +1584,10 @@
         if (!v) return;
         withButtonLock(btn, async () => {
           try {
-            const blob = await canvasToBlob(await buildVendorImage(c, v));
-            await saveFiles([new File([blob], `${c['單號']}_給廠商_${ymdCompact(v['時間'])}.jpg`, { type: 'image/jpeg' })]);
+            const canvas = await buildVendorImage(c, v);
+            const blob = await canvasToBlob(canvas);
+            const file = new File([blob], `${c['單號']}_給廠商_${ymdCompact(v['時間'])}.jpg`, { type: 'image/jpeg' });
+            openFilesReadyModal([file], '給廠商的圖片', URL.createObjectURL(blob));
           } catch (e) {
             showToast(e.message || '圖片產生失敗', 'error');
           }
@@ -1303,7 +1608,7 @@
               const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace('svg+xml', 'svg');
               files.push(new File([blob], `${c['單號']}_照片${i}.${ext}`, { type: blob.type || 'image/jpeg' }));
             }
-            await saveFiles(files);
+            openFilesReadyModal(files, `照片（${files.length} 張）`, '');
           } catch (e) {
             showToast(e.message || '照片下載失敗', 'error');
           }
@@ -1398,6 +1703,8 @@
         <button type="button" id="btn-refresh-home" class="btn btn-outline btn-lg">重新整理</button>
       </div>
 
+      <div id="draft-list"></div>
+
       <div class="mgr-tabs" role="tablist">
         <button type="button" class="mgr-tab ${tab === 'todo' ? 'is-active' : ''}" data-mgr-tab="todo" role="tab">
           待處理 <span class="mgr-count">${todos.length}</span>${overdueTodo ? `<span class="badge badge-overdue">逾時 ${overdueTodo}</span>` : ''}
@@ -1418,6 +1725,7 @@
     const newBtn = document.getElementById('btn-new-case');
     if (newBtn) newBtn.addEventListener('click', renderNewCaseView);
     document.getElementById('btn-go-search').addEventListener('click', renderSearchView);
+    renderDraftList();
     document.getElementById('btn-refresh-home').addEventListener('click', (e) => {
       withButtonLock(e.currentTarget, navigateToHome, '載入中…');
     });
@@ -1487,6 +1795,7 @@
 
   /** 門市補加、移除案件照片（規格 3.2.1）：移除只是不顯示，至少留 1 張 */
   function openPhotoManageModal(c) {
+    nextDraftDesc = { type: 'photos', caseId: c['單號'], title: '補加／移除照片' };
     const current = Array.isArray(c['照片']) ? c['照片'].slice() : [];
     const removing = new Set();
     const picked = [];
@@ -1565,6 +1874,7 @@
             if (!res.handled) { errEl.textContent = res.message; errEl.classList.remove('hidden'); }
             return;
           }
+          finishModalDraft();
           closeModal();
           showToast('照片已更新', 'success');
           await navigateToCase(c['單號']);
@@ -1728,6 +2038,7 @@
     box.querySelector('#mf-gallery-btn').addEventListener('click', () => { galInput.value = ''; galInput.click(); });
     camInput.addEventListener('change', (e) => addFiles(e.target.files));
     galInput.addEventListener('change', (e) => addFiles(e.target.files));
+    box._draftPhotos = { get: () => picked, set: (arr) => { picked.splice(0, picked.length, ...arr); renderPicked(); } };
     return { render: renderPicked };
   }
 
@@ -1797,6 +2108,7 @@
     const initial = edit ? edit.photos || [] : lastAsk ? lastAsk['照片'] || [] : [];
     const selected = new Set(initial.filter((f) => candidates.includes(f)));
     const title = edit ? '修改' + (edit.label || actionName) : actionName;
+    nextDraftDesc = { type: 'mgr', caseId: c['單號'], action: actionName, edit: edit || null, title };
 
     openModal(`
       <div class="modal-header">
@@ -1991,6 +2303,7 @@
             if (r.ok && r.template) state.templates.push(r.template);
             else if (!r.ok) showToast('常用回覆沒存成功：' + (r.message || ''), 'error');
           }
+          finishModalDraft();
           closeModal();
           showToast(`${edit ? '已儲存修改' : `已完成「${actionName}」`}${toSave.length ? `，並存了 ${toSave.length} 則常用回覆` : ''}`, 'success');
           await navigateToCase(c['單號']);
@@ -2002,6 +2315,7 @@
   // ===== 畫面 3：新增詢問單 =====
 
   function renderNewCaseView() {
+    if (viewDraft) { viewDraft.stop(); viewDraft = null; }
     state.view = 'new';
     state.currentCaseId = '';
     showBanner('');
@@ -2105,8 +2419,9 @@
     const elErr = document.getElementById('nc-error');
     const elSubmitBtn = document.getElementById('nc-submit-btn');
 
-    document.getElementById('new-back-btn').addEventListener('click', navigateToHome);
-    document.getElementById('nc-cancel-btn').addEventListener('click', navigateToHome);
+    const leaveNew = () => { clearActiveDraft('view'); navigateToHome(); };
+    document.getElementById('new-back-btn').addEventListener('click', leaveNew);
+    document.getElementById('nc-cancel-btn').addEventListener('click', leaveNew);
 
     elSaveTpl.addEventListener('change', () => {
       elTplTitleWrap.classList.toggle('hidden', !elSaveTpl.checked);
@@ -2249,6 +2564,12 @@
     elFileCamera.addEventListener('change', (e) => handleSelectedFiles(e.target.files));
     elFileGallery.addEventListener('change', (e) => handleSelectedFiles(e.target.files));
 
+    // 草稿：輸入與照片自動暫存（規格 4.0a）
+    viewDraft = attachDraft(elMain.querySelector('.narrow-container'), { type: 'new', layer: 'view', title: '新增詢問單' }, {
+      get: () => pickedPhotos,
+      set: (arr) => { pickedPhotos.splice(0, pickedPhotos.length, ...arr); renderPhotoThumbs(); }
+    });
+
     // 送出建檔
     document.getElementById('new-case-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2364,6 +2685,7 @@
             summary: actRes.case,
             tplNotice
           };
+          if (viewDraft) { await viewDraft.done(); viewDraft = null; }
           renderNewSuccessView();
         },
         '處理中…'
@@ -2998,6 +3320,7 @@
   // ===== 動作 Modal：記錄聯絡 =====
 
   function openContactModal(c) {
+    nextDraftDesc = { type: 'contact', caseId: c['單號'], title: '記錄聯絡' };
     const contactMap = state.options['聯絡結果'] || DEFAULT_OPTIONS['聯絡結果'];
     const channels = Object.keys(contactMap);
     let selectedChannel = '';
@@ -3109,6 +3432,7 @@
                 }
                 return;
               }
+              finishModalDraft();
               closeModal();
               if (selectedResult === '已聯絡到') {
                 showToast('已記錄「已聯絡到」，請接著結案或轉回店長', 'success');
@@ -3127,6 +3451,7 @@
   // ===== 動作 Modal：補件完成／轉回店長（說明必填＋可加照片） =====
 
   function openNotePhotoModal(c, actionName, fieldLabel, placeholder) {
+    nextDraftDesc = { type: 'note', caseId: c['單號'], action: actionName, label: fieldLabel, placeholder, title: actionName };
     const maxPhotos = Number(state.options['照片上限']) || 3;
     const picked = [];
 
@@ -3209,6 +3534,8 @@
           }
         }
 
+        box._draftPhotos = { get: () => picked, set: (arr) => { picked.splice(0, picked.length, ...arr); renderPicked(); } };
+
         box.querySelector('#np-camera-btn').addEventListener('click', () => {
           camInput.value = '';
           camInput.click();
@@ -3274,6 +3601,7 @@
                 }
                 return;
               }
+              finishModalDraft();
               closeModal();
               showToast(`已完成「${actionName}」`, 'success');
               await navigateToCase(c['單號']);
@@ -3288,6 +3616,7 @@
   // ===== 動作 Modal：結案（下拉選單＋二次確認視窗） =====
 
   function openCloseCaseModal(c) {
+    nextDraftDesc = { type: 'close', caseId: c['單號'], title: '結案' };
     const closeTypes = state.options['結案類型'] || DEFAULT_OPTIONS['結案類型'];
 
     openModal(
@@ -3373,6 +3702,7 @@
                 }
                 return;
               }
+              finishModalDraft();
               closeModal();
               showToast(`案件 ${c['單號']} 已結案（${closeType}）`, 'success');
               await navigateToCase(c['單號']);
@@ -3418,6 +3748,7 @@
               }
               return;
             }
+            finishModalDraft();
             closeModal();
             showToast(`${c['單號']} 已轉客訂單，請複製客訂資料`, 'success');
             await navigateToCase(c['單號']);
@@ -3430,6 +3761,7 @@
   // ===== 動作 Modal：填客訂單號（可重填更正） =====
 
   function openOrderIdModal(c) {
+    nextDraftDesc = { type: 'orderid', caseId: c['單號'], title: '填客訂單號' };
     openModal(
       `
       <div class="modal-header">
@@ -3469,6 +3801,7 @@
               }
               return;
             }
+            finishModalDraft();
             closeModal();
             showToast(`已記錄客訂單號 ${val}`, 'success');
             await navigateToCase(c['單號']);
@@ -3481,6 +3814,7 @@
   // ===== 動作 Modal：修改基本資料（只送有改的欄位） =====
 
   function openEditCaseModal(c) {
+    nextDraftDesc = { type: 'editcase', caseId: c['單號'], title: '修改基本資料' };
     const orig = {
       '客人姓名': c['客人姓名'] || '',
       '電話': c['電話'] || '',
@@ -3572,6 +3906,7 @@
                 }
                 return;
               }
+              finishModalDraft();
               closeModal();
               showToast('基本資料已更新', 'success');
               await navigateToCase(c['單號']);
@@ -3688,6 +4023,7 @@
   // ===== 畫面 6：回報問題 Modal（所有登入後畫面右下角固定） =====
 
   function openReportModal() {
+    nextDraftDesc = { type: 'report', title: '回報問題' };
     const viewName = state.view || 'home';
     const currentId = state.currentCaseId || '';
 
@@ -3753,6 +4089,7 @@
                 }
                 return;
               }
+              finishModalDraft();
               closeModal();
               showToast(`已送出回報（編號：${res['回報編號'] || '已登錄'}）`, 'success');
             },
@@ -3788,7 +4125,7 @@
   elFabReport.addEventListener('click', openReportModal);
 
   elModalRoot.addEventListener('click', (e) => {
-    if (e.target === elModalRoot) closeModal();
+    if (e.target === elModalRoot) dismissModal();
   });
 
   elLightboxClose.addEventListener('click', closeLightbox);
@@ -3799,7 +4136,7 @@
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!elLightbox.classList.contains('hidden')) closeLightbox();
-      else if (!elModalRoot.classList.contains('hidden')) closeModal();
+      else if (!elModalRoot.classList.contains('hidden')) dismissModal();
     }
   });
 
