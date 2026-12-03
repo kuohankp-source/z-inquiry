@@ -2011,7 +2011,7 @@
     if (mp) mp.addEventListener('click', () => openPhotoManageModal(c));
   }
 
-  /** 門市補加、移除案件照片（規格 3.2.1）：移除只是不顯示，至少留 1 張 */
+  /** 門市補加、移除案件照片（規格 3.2.1）：移除只是不顯示，可以全部移除 */
   function openPhotoManageModal(c) {
     nextDraftDesc = { type: 'photos', caseId: c['單號'], title: '補加／移除照片' };
     const current = Array.isArray(c['照片']) ? c['照片'].slice() : [];
@@ -2024,7 +2024,7 @@
         <button type="button" class="modal-close" data-close-modal aria-label="關閉">✕</button>
       </div>
       <div class="form-group">
-        <label class="form-label">目前的照片（勾選要移除的；至少留 1 張）</label>
+        <label class="form-label">目前的照片（勾選要移除的）</label>
         <div class="photo-grid pick-grid">
           ${current.map((fid, i) => `
             <div class="photo-thumb-card pick-card" data-rm-card="${escapeHtml(fid)}">
@@ -2074,11 +2074,6 @@
         errEl.classList.add('hidden');
         if (!removing.size && !picked.length) {
           errEl.textContent = '沒有任何修改';
-          errEl.classList.remove('hidden');
-          return;
-        }
-        if (current.length - removing.size + picked.length < 1) {
-          errEl.textContent = '至少要留 1 張照片';
           errEl.classList.remove('hidden');
           return;
         }
@@ -2609,7 +2604,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">帽款照片<span class="req">*</span>（至少 1 張，最多 ${maxPhotos} 張）</label>
+            <label class="form-label">帽款照片（選填，最多 ${maxPhotos} 張；客人只是口頭描述可以不拍）</label>
             <div class="photo-actions">
               <button type="button" id="btn-camera" class="btn btn-soft">拍照</button>
               <button type="button" id="btn-gallery" class="btn btn-outline">從相簿選擇</button>
@@ -2840,8 +2835,8 @@
         elErr.classList.remove('hidden');
         return;
       }
-      if (pickedPhotos.length < 1 || pickedPhotos.length > maxPhotos) {
-        elErr.textContent = `請至少選擇 1 張、最多 ${maxPhotos} 張帽款照片`;
+      if (pickedPhotos.length > maxPhotos) {
+        elErr.textContent = `帽款照片最多 ${maxPhotos} 張`;
         elErr.classList.remove('hidden');
         return;
       }

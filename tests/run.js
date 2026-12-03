@@ -90,9 +90,9 @@ test('建檔：單號、狀態、到期、電話整理', () => {
   eq(iso(c.到期時間), end('2026-12-09'));
   eq(newCase(store).單號, 'QS26120702');
 });
-test('建檔：沒照片不行、照片超過上限不行', () => {
+test('建檔：照片選填（2026-12-03）、照片超過上限不行', () => {
   const store = memoryStore(Z);
-  assert.throws(() => newCase(store, null, { 照片: [] }), /照片/);
+  assert.strictEqual(newCase(store, null, { 照片: [] }).案件.目前狀態, '待店長處理');
   assert.throws(() => newCase(store, null, { 照片: ['1', '2', '3', '4'] }), /最多 3 張/);
 });
 test('建檔：沒有人員代碼不行', () => {
@@ -535,9 +535,10 @@ test('[T002][缺陷] 建檔與修改基本資料：電話洗完為空或清空�
   assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '修改基本資料', 操作者: 門市S, 資料: { 電話: 'abc' } }), /電話/);
 });
 
-test('[T002][缺陷] 建檔：照片陣列只含空字串應被擋（規格 4.1 照片必填）', () => {
+test('[T002] 建檔：照片陣列只含空字串視為沒照片（照片已改選填）', () => {
   const store = memoryStore(Z);
-  assert.throws(() => newCase(store, null, { 照片: [''] }), /照片/);
+  const r = newCase(store, null, { 照片: [''] });
+  assert.strictEqual(JSON.parse(r.案件.照片連結 || '[]').length, 0);
 });
 
 test('[T002][缺陷] 建檔：不存在的店別代碼應被擋（避免產生孤兒單）', () => {

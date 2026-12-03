@@ -339,7 +339,8 @@ module.exports = function (Z) {
     assert.ok(ds.history.every(h => h.附加照片.indexOf(first) < 0), '門市的紀錄裡也不顯示移除的照片');
     eq(call(env, { action: 'photo', session: boss, fileId: first }).mimeType, 'image/jpeg');
     eq(JSON.stringify(call(env, { action: 'case', session: boss, id }).case.已移除照片), JSON.stringify([first]));
-    fails(env, { action: 'edit', session: s, id, 目標: '照片', 序號: 0, 資料: { 移除: [add] } }, 'invalid');
+    edit(env, s, id, '照片', 0, { 移除: [add] });
+    eq(call(env, { action: 'case', session: s, id }).case.照片.length, 0, '照片可以全部移除');
     eq(ds.history.pop().動作, '修改照片');
   });
 
@@ -506,6 +507,13 @@ module.exports = function (Z) {
   test('對外狀態可依單據類型個別設定', () => {
     eq(Z.Z_publicStatus('送修中', { '對外狀態_送修中': 'A', '對外狀態_F_送修中': 'B' }, 'F'), 'B');
     eq(Z.Z_publicStatus('送修中', { '對外狀態_送修中': 'A' }, 'F'), 'A');
+  });
+
+  test('API 建檔照片選填：沒照片也能建（客人口頭描述）', () => {
+    const { env, s } = setup();
+    const r = call(env, { action: 'act', session: s, 動作: '建檔', 資料: { 客人姓名: '張', 電話: '0911222333', 詢問內容: '想找 Arai 舊款內襯' } });
+    eq(r.case.目前狀態, '待店長處理');
+    eq(call(env, { action: 'case', session: s, id: r.id }).case.照片.length, 0);
   });
 
   test('API 待辦排序：逾時優先', () => {

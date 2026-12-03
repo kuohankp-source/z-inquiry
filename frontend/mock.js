@@ -1257,7 +1257,6 @@
           const del = data['移除'] || [];
           if (!add.length && !del.length) return bad('沒有任何修改');
           const next = (found['照片'] || []).filter((f) => !del.includes(f)).concat(add);
-          if (!next.length) return bad('至少要留 1 張照片');
           found['照片'] = next;
           found['已移除照片'] = (found['已移除照片'] || []).concat(del);
           logAction = '修改照片';
@@ -1363,12 +1362,8 @@
           if (!name) return { ok: false, error: 'invalid', message: '請填寫客人姓名' };
           if (!phone) return { ok: false, error: 'invalid', message: '請填寫客人電話' };
           if (!content) return { ok: false, error: 'invalid', message: '請填寫詢問內容' };
-          if (photos.length < 1 || photos.length > db.options['照片上限']) {
-            return {
-              ok: false,
-              error: 'invalid',
-              message: `請上傳 1～${db.options['照片上限']} 張帽款照片`
-            };
+          if (photos.length > db.options['照片上限']) {
+            return { ok: false, error: 'invalid', message: `帽款照片最多 ${db.options['照片上限']} 張` };
           }
 
           const seqStr = String(db.caseSeq++).padStart(2, '0');

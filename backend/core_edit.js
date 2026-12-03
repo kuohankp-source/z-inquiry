@@ -134,7 +134,6 @@ function Z_doEdit(store, req) {
       if (add.length > maxP) throw new Error('一次最多補加 ' + maxP + ' 張');
       del.forEach(function (f) { if (cur.indexOf(f) < 0) throw new Error('要移除的照片不在這張單裡'); });
       var next = cur.filter(function (f) { return del.indexOf(f) < 0; }).concat(add);
-      if (!next.length) throw new Error('至少要留 1 張照片');
       c.照片連結 = JSON.stringify(next);
       if (del.length) c.已移除照片 = JSON.stringify(Z_parseJson(c.已移除照片, []).concat(del));
       log.動作 = '修改照片';
