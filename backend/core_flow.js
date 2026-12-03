@@ -156,8 +156,7 @@ function Z_doAction(store, req) {
     // 紙本詢問單照片：只有建檔能附（規格 4.1）
     var paper = Z_cleanList(data.紙本照片);
     if (paper.length && action !== '建檔') throw new Error('「' + action + '」不能附紙本照片');
-    var maxPaper = Number(settings['紙本照片上限'] || 2);
-    if (paper.length > maxPaper) throw new Error('紙本照片最多 ' + maxPaper + ' 張');
+    if (paper.length > 1) throw new Error('紙本照片只要 1 張（背面請當一般照片加）');
 
     var before = isCreate ? '' : String(c.目前狀態);
     var to = String(t['變成什麼狀態']).trim();

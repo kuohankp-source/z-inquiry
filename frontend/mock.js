@@ -97,7 +97,6 @@
       },
       '照片上限': 3,
       '廠商照片上限': 8,
-      '紙本照片上限': 2,
       // 模擬模式直接開放查詢頁，方便看客人畫面（網址指向本機的 q/，帶 mock=1）
       '查詢頁對外開放': true,
       '查詢頁網址': (function () {
@@ -1374,9 +1373,7 @@
             return { ok: false, error: 'invalid', message: `帽款照片最多 ${db.options['照片上限']} 張` };
           }
           if (!paper.length) return { ok: false, error: 'invalid', message: '請拍紙本詢問單照片' };
-          if (paper.length > db.options['紙本照片上限']) {
-            return { ok: false, error: 'invalid', message: `紙本照片最多 ${db.options['紙本照片上限']} 張` };
-          }
+          if (paper.length > 1) return { ok: false, error: 'invalid', message: '紙本照片只要 1 張（背面請當一般照片加）' };
 
           const seqStr = String(db.caseSeq++).padStart(2, '0');
           const caseStore = auth.user.store || String(data['店別'] || '');

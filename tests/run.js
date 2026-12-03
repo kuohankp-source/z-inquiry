@@ -90,13 +90,13 @@ test('建檔：單號、狀態、到期、電話整理', () => {
   eq(iso(c.到期時間), end('2026-12-09'));
   eq(newCase(store).單號, 'QS26120702');
 });
-test('建檔：紙本照片必附、只有建檔能附、超過上限不行（2026-12-03）', () => {
+test('建檔：紙本照片必附 1 張、只有建檔能附（2026-12-03）', () => {
   const store = memoryStore(Z);
   assert.throws(() => newCase(store, null, { 紙本照片: [] }), /紙本詢問單照片/);
   assert.throws(() => newCase(store, null, { 紙本照片: [''] }), /紙本詢問單照片/);
-  assert.throws(() => newCase(store, null, { 紙本照片: ['a', 'b', 'c'] }), /紙本照片最多 2 張/);
-  const r = newCase(store, null, { 紙本照片: ['a', 'b'] });
-  eq(r.案件.紙本照片, JSON.stringify(['a', 'b']));
+  assert.throws(() => newCase(store, null, { 紙本照片: ['a', 'b'] }), /只要 1 張/);
+  const r = newCase(store, null, { 紙本照片: ['a'] });
+  eq(r.案件.紙本照片, JSON.stringify(['a']));
   eq(r.案件.照片連結, JSON.stringify(['f1']), '紙本照片和帽款照片分開存');
   assert.throws(() => Z.Z_doAction(store, { 單號: r.單號, 動作: '作廢', 操作者: 店長, 資料: { 內部說明: 'x', 紙本照片: ['p'] } }), /不能附紙本照片/);
 });

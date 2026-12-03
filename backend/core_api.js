@@ -138,7 +138,6 @@ function Z_frontOptions(s) {
     結案類型: Z_splitList(s['門市可用結案類型']),
     聯絡結果: Z_CONTACT_RESULTS,
     照片上限: Number(s['照片上限'] || 3),
-    紙本照片上限: Number(s['紙本照片上限'] || 2),
     廠商照片上限: Number(s['廠商照片上限'] || 8),
     封存天數: Number(s['封存天數'] || 60),
     店家名稱: String(s['店家名稱'] || '真田騎士用品'),

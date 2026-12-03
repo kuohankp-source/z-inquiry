@@ -1,7 +1,7 @@
 // Z專案 門市前台 Service Worker
 // 僅快取靜態畫面檔案，絕對不快取任何 API 回應（POST 或跨網域請求）
 
-const CACHE_NAME = 'z-inquiry-shell-v14';
+const CACHE_NAME = 'z-inquiry-shell-v15';
 const SHELL_ASSETS = [
   './',
   './index.html',
