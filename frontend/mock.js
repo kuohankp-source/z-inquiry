@@ -45,6 +45,10 @@
   // 模擬後端狀態資料庫
   function createInitialState() {
     const photos = {
+      'mock_paper_1': {
+        mimeType: 'image/svg+xml',
+        data: makeSamplePhotoBase64('紙本詢問單', '王小明 0912-xxx-678 RX-7X', '#64748b')
+      },
       'mock_photo_1': {
         mimeType: 'image/svg+xml',
         data: makeSamplePhotoBase64('Arai RX-7X 選手彩繪', '正面外觀（建檔照片）', '#2563eb')
@@ -93,6 +97,7 @@
       },
       '照片上限': 3,
       '廠商照片上限': 8,
+      '紙本照片上限': 2,
       // 模擬模式直接開放查詢頁，方便看客人畫面（網址指向本機的 q/，帶 mock=1）
       '查詢頁對外開放': true,
       '查詢頁網址': (function () {
@@ -136,6 +141,7 @@
         '詢問商品': 'Arai RX-7X 選手彩繪 L號',
         '詢問內容': '客人詢問這頂彩繪款是否還能向總代理訂貨，以及頭頂內襯能否一併加購。',
         '照片': ['mock_photo_1', 'mock_photo_2'],
+        '紙本照片': ['mock_paper_1'],
         '目前狀態': '待補件',
         '目前第幾輪': 1,
         '到期時間': offsetISO(-120),
@@ -734,6 +740,7 @@
       'Line': c['Line'] || '',
       '詢問內容': c['詢問內容'] || '',
       '照片': clone(c['照片'] || []),
+      '紙本照片': clone(c['紙本照片'] || []),
       '最新給客人的訊息': c['最新給客人的訊息'] || '',
       '本輪選項': clone(c['本輪選項'] || []),
       '結案類型': c['結案類型'] || '',
@@ -1257,7 +1264,6 @@
           const del = data['移除'] || [];
           if (!add.length && !del.length) return bad('沒有任何修改');
           const next = (found['照片'] || []).filter((f) => !del.includes(f)).concat(add);
-          if (!next.length) return bad('至少要留 1 張照片');
           found['照片'] = next;
           found['已移除照片'] = (found['已移除照片'] || []).concat(del);
           logAction = '修改照片';
@@ -1360,15 +1366,16 @@
           const phone = String(data['電話'] || '').trim();
           const content = String(data['詢問內容'] || '').trim();
           const photos = Array.isArray(data['照片']) ? data['照片'] : [];
+          const paper = Array.isArray(data['紙本照片']) ? data['紙本照片'].filter(Boolean) : [];
           if (!name) return { ok: false, error: 'invalid', message: '請填寫客人姓名' };
           if (!phone) return { ok: false, error: 'invalid', message: '請填寫客人電話' };
           if (!content) return { ok: false, error: 'invalid', message: '請填寫詢問內容' };
-          if (photos.length < 1 || photos.length > db.options['照片上限']) {
-            return {
-              ok: false,
-              error: 'invalid',
-              message: `請上傳 1～${db.options['照片上限']} 張帽款照片`
-            };
+          if (photos.length > db.options['照片上限']) {
+            return { ok: false, error: 'invalid', message: `帽款照片最多 ${db.options['照片上限']} 張` };
+          }
+          if (!paper.length) return { ok: false, error: 'invalid', message: '請拍紙本詢問單照片' };
+          if (paper.length > db.options['紙本照片上限']) {
+            return { ok: false, error: 'invalid', message: `紙本照片最多 ${db.options['紙本照片上限']} 張` };
           }
 
           const seqStr = String(db.caseSeq++).padStart(2, '0');
@@ -1385,6 +1392,7 @@
             '詢問商品': String(data['詢問商品'] || '').trim(),
             '詢問內容': content,
             '照片': clone(photos),
+            '紙本照片': clone(paper),
             '目前狀態': '待店長處理',
             '目前第幾輪': 1,
             '到期時間': offsetISO(2880),

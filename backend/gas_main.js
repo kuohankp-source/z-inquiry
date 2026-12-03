@@ -92,6 +92,10 @@ function setupZ() {
     }
   });
 
+  // 2026-12-03：帽款照片改選填（必填欄位拿掉「照片」），改成必附紙本詢問單照片
+  if (Z_migrateFlowRequired('建檔', '照片')) topped.push('流程.建檔 帽款照片改選填');
+  if (Z_migrateFlowRequired('建檔', '紙本照片', true)) topped.push('流程.建檔 紙本照片必附');
+
   // 照片資料夾（老闆的雲端硬碟，私人）
   Z_clearCache();
   var folderNote = Z_ensurePhotoFolder();
@@ -272,6 +276,27 @@ function Z_archiveNow() {
     '\n\n封存後只能查看、不能重開或修改。要現在執行嗎？', ui.ButtonSet.YES_NO);
   if (ans !== ui.Button.YES) return;
   ui.alert('封存完成', Z_archiveAndLog(now), ui.ButtonSet.OK);
+}
+
+/** 流程表某個動作（單據類型 Q）的必填欄位拿掉一項（add＝true 改成補上一項）；有改回傳 true */
+function Z_migrateFlowRequired(action, field, add) {
+  var sh = Z_ss().getSheetByName('流程');
+  var head = Z_SCHEMA['流程'];
+  var colAction = head.indexOf('動作'), colReq = head.indexOf('必填欄位'), colType = head.indexOf('單據類型');
+  var n = sh.getLastRow() - 1;
+  if (n < 1) return false;
+  var changed = false;
+  sh.getRange(2, 1, n, head.length).getValues().forEach(function (r, i) {
+    if (String(r[colType]).trim() !== 'Q' || String(r[colAction]).trim() !== action) return;
+    var list = Z_splitList(r[colReq]);
+    var has = list.indexOf(field) >= 0;
+    if (add ? has : !has) return;
+    var next = add ? list.concat([field]) : list.filter(function (x) { return x !== field; });
+    sh.getRange(i + 2, colReq + 1).setValue(next.join(','));
+    changed = true;
+  });
+  if (changed) Z_clearCache();
+  return changed;
 }
 
 /** 改流程表某個動作（單據類型 Q）的條件欄 */

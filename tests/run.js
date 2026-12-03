@@ -74,7 +74,7 @@ const 門市D = { 人員代碼: 'B01', 角色: '門市', 店別: 'D' };
 const 店長 = { 人員代碼: 'S', 角色: '店長' };
 const 老闆 = { 人員代碼: 'B', 角色: '老闆' };
 const 客人 = { 人員代碼: '客人', 角色: '客人' };
-const 新單 = { 客人姓名: '王小明', 電話: '0912-345-678', Line: 'wang', 詢問商品: 'Arai RX-7X', 詢問內容: '有沒有 L 號', 照片: ['f1'] };
+const 新單 = { 客人姓名: '王小明', 電話: '0912-345-678', Line: 'wang', 詢問商品: 'Arai RX-7X', 詢問內容: '有沒有 L 號', 照片: ['f1'], 紙本照片: ['paper1'] };
 
 function newCase(store, now, extra) {
   return Z.Z_doAction(store, { 動作: '建檔', 資料: Object.assign({}, 新單, extra || {}), 操作者: 門市S, now: now || tw('2026-12-07 10:00') });
@@ -90,9 +90,20 @@ test('建檔：單號、狀態、到期、電話整理', () => {
   eq(iso(c.到期時間), end('2026-12-09'));
   eq(newCase(store).單號, 'QS26120702');
 });
-test('建檔：沒照片不行、照片超過上限不行', () => {
+test('建檔：紙本照片必附、只有建檔能附、超過上限不行（2026-12-03）', () => {
   const store = memoryStore(Z);
-  assert.throws(() => newCase(store, null, { 照片: [] }), /照片/);
+  assert.throws(() => newCase(store, null, { 紙本照片: [] }), /紙本詢問單照片/);
+  assert.throws(() => newCase(store, null, { 紙本照片: [''] }), /紙本詢問單照片/);
+  assert.throws(() => newCase(store, null, { 紙本照片: ['a', 'b', 'c'] }), /紙本照片最多 2 張/);
+  const r = newCase(store, null, { 紙本照片: ['a', 'b'] });
+  eq(r.案件.紙本照片, JSON.stringify(['a', 'b']));
+  eq(r.案件.照片連結, JSON.stringify(['f1']), '紙本照片和帽款照片分開存');
+  assert.throws(() => Z.Z_doAction(store, { 單號: r.單號, 動作: '作廢', 操作者: 店長, 資料: { 內部說明: 'x', 紙本照片: ['p'] } }), /不能附紙本照片/);
+});
+
+test('建檔：帽款照片選填（2026-12-03）、照片超過上限不行', () => {
+  const store = memoryStore(Z);
+  assert.strictEqual(newCase(store, null, { 照片: [] }).案件.目前狀態, '待店長處理');
   assert.throws(() => newCase(store, null, { 照片: ['1', '2', '3', '4'] }), /最多 3 張/);
 });
 test('建檔：沒有人員代碼不行', () => {
@@ -535,9 +546,10 @@ test('[T002][缺陷] 建檔與修改基本資料：電話洗完為空或清空�
   assert.throws(() => Z.Z_doAction(store, { 單號: id, 動作: '修改基本資料', 操作者: 門市S, 資料: { 電話: 'abc' } }), /電話/);
 });
 
-test('[T002][缺陷] 建檔：照片陣列只含空字串應被擋（規格 4.1 照片必填）', () => {
+test('[T002] 建檔：照片陣列只含空字串視為沒照片（照片已改選填）', () => {
   const store = memoryStore(Z);
-  assert.throws(() => newCase(store, null, { 照片: [''] }), /照片/);
+  const r = newCase(store, null, { 照片: [''] });
+  assert.strictEqual(JSON.parse(r.案件.照片連結 || '[]').length, 0);
 });
 
 test('[T002][缺陷] 建檔：不存在的店別代碼應被擋（避免產生孤兒單）', () => {
