@@ -138,6 +138,7 @@ function Z_frontOptions(s) {
     結案類型: Z_splitList(s['門市可用結案類型']),
     聯絡結果: Z_CONTACT_RESULTS,
     照片上限: Number(s['照片上限'] || 3),
+    紙本照片上限: Number(s['紙本照片上限'] || 2),
     廠商照片上限: Number(s['廠商照片上限'] || 8),
     封存天數: Number(s['封存天數'] || 60),
     店家名稱: String(s['店家名稱'] || '真田騎士用品'),
@@ -296,6 +297,7 @@ var Z_API_HANDLERS = {
     detail.Line = String(c.Line || '');
     detail.詢問內容 = String(c.詢問內容 || '');
     detail.照片 = Z_parseJson(c.照片連結, []);
+    detail.紙本照片 = Z_parseJson(c.紙本照片, []);
     detail.最新給客人的訊息 = String(c.最新給客人的訊息 || '');
     detail.本輪選項 = Z_parseJson(c.本輪選項, []);
     detail.結案類型 = String(c.結案類型 || '');
@@ -390,6 +392,7 @@ var Z_API_HANDLERS = {
     var caseHas = function (c) {
       if (!Z_canSee(ctx, c)) return false;
       if (Z_parseJson(c.照片連結, []).indexOf(id) >= 0) return true;
+      if (Z_parseJson(c.紙本照片, []).indexOf(id) >= 0) return true;
       return backOffice && Z_parseJson(c.已移除照片, []).indexOf(id) >= 0;
     };
     var vendorHas = function (r) {

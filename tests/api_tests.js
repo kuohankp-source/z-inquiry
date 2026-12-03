@@ -72,8 +72,9 @@ module.exports = function (Z) {
   }
   function create(env, s, extra) {
     const f = call(env, { action: 'upload', session: s, mimeType: 'image/jpeg', data: 'AAAA' }).fileId;
+    const p = call(env, { action: 'upload', session: s, mimeType: 'image/jpeg', data: 'PAPR' }).fileId;
     return call(env, { action: 'act', session: s, 動作: '建檔', 資料: Object.assign({
-      客人姓名: '王小明', 電話: '0912-345-678', 詢問商品: 'RX-7X', 詢問內容: '有 L 號嗎', 照片: [f] }, extra || {}) });
+      客人姓名: '王小明', 電話: '0912-345-678', 詢問商品: 'RX-7X', 詢問內容: '有 L 號嗎', 照片: [f], 紙本照片: [p] }, extra || {}) });
   }
 
   test('API 建檔 → 首頁看不到（在店長手上）→ 店長答覆後出現在門市待辦', () => {
@@ -348,7 +349,7 @@ module.exports = function (Z) {
   test('API 沒綁門市的裝置建檔：要選門市；店長在門市平板建檔用該店', () => {
     const { env, boss } = setup();   // boss＝店長 S 在沒綁門市的 tok-B
     const f = call(env, { action: 'upload', session: boss, mimeType: 'image/jpeg', data: 'MMMM' }).fileId;
-    const base = { 客人姓名: '陳', 電話: '0911', 詢問內容: '問尺寸', 照片: [f] };
+    const base = { 客人姓名: '陳', 電話: '0911', 詢問內容: '問尺寸', 照片: [f], 紙本照片: [f] };
     fails(env, { action: 'act', session: boss, 動作: '建檔', 資料: base }, 'invalid');
     const r = call(env, { action: 'act', session: boss, 動作: '建檔', 資料: Object.assign({ 店別: 'D' }, base) });
     eq(r.id.slice(0, 2), 'QD');
@@ -509,11 +510,19 @@ module.exports = function (Z) {
     eq(Z.Z_publicStatus('送修中', { '對外狀態_送修中': 'A' }, 'F'), 'A');
   });
 
-  test('API 建檔照片選填：沒照片也能建（客人口頭描述）', () => {
-    const { env, s } = setup();
-    const r = call(env, { action: 'act', session: s, 動作: '建檔', 資料: { 客人姓名: '張', 電話: '0911222333', 詢問內容: '想找 Arai 舊款內襯' } });
+  test('API 建檔：紙本照片必附、帽款照片選填；紙本照片門市店長看得到、客人查詢頁沒有', () => {
+    const { env, s, boss } = setup();
+    const base = { 客人姓名: '張', 電話: '0911222333', 詢問內容: '想找 Arai 舊款內襯' };
+    fails(env, { action: 'act', session: s, 動作: '建檔', 資料: base }, 'invalid');
+    const p = call(env, { action: 'upload', session: s, mimeType: 'image/jpeg', data: 'PPPP' }).fileId;
+    const r = call(env, { action: 'act', session: s, 動作: '建檔', 資料: Object.assign({ 紙本照片: [p] }, base) });
     eq(r.case.目前狀態, '待店長處理');
-    eq(call(env, { action: 'case', session: s, id: r.id }).case.照片.length, 0);
+    const d = call(env, { action: 'case', session: s, id: r.id }).case;
+    eq(d.照片.length, 0);
+    eq(d.紙本照片.length, 1);
+    eq(call(env, { action: 'photo', session: s, fileId: p }).ok, true, '門市看得到紙本照片');
+    eq(call(env, { action: 'photo', session: boss, fileId: p }).ok, true, '店長看得到紙本照片');
+    eq(call(env, { action: 'case', session: boss, id: r.id }).case.紙本照片[0], p);
   });
 
   test('API 待辦排序：逾時優先', () => {

@@ -484,7 +484,7 @@
         });
         const photos = photoHook ? (photoHook.get() || []).map((p) => ({
           mimeType: p.mimeType, base64: p.base64, dataUrl: p.dataUrl, width: p.width, height: p.height,
-          bytes: p.bytes, fileId: p.fileId || null })) : [];
+          bytes: p.bytes, fileId: p.fileId || null, kind: p.kind || '' })) : [];
         if (!hasText && !photos.length) { await draftDelete(key); return; }
         await draftPut({ key, user: state.user.code, desc, title: desc.title || '', caseId: desc.caseId || '',
           savedAt: Date.now(), fields, photos });
@@ -2536,7 +2536,9 @@
     updateChrome();
 
     const maxPhotos = Number(state.options['照片上限']) || 3;
+    const maxPaper = Number(state.options['紙本照片上限']) || 2;
     const pickedPhotos = [];
+    const pickedPaper = [];
 
     elMain.innerHTML = `
       <div class="narrow-container">
@@ -2601,6 +2603,18 @@
                 <input id="nc-tpl-title" type="text" class="form-control" placeholder="例：問尺寸與交期" maxlength="30" />
               </div>
             </div>
+          </div>
+
+          <div class="form-group paper-photo-group">
+            <label class="form-label">紙本詢問單照片<span class="req">*</span>（必附，最多 ${maxPaper} 張，可拍正反面）</label>
+            <p class="form-hint" style="margin-top:0;">把客人填的紙本詢問單整張拍清楚，店長會對照有沒有打錯。這張只給門市、店長、老闆看，不會給廠商或客人。</p>
+            <div class="photo-actions">
+              <button type="button" id="btn-paper-camera" class="btn btn-soft">拍紙本</button>
+              <button type="button" id="btn-paper-gallery" class="btn btn-outline">從相簿選擇</button>
+            </div>
+            <input id="nc-paper-camera" type="file" accept="image/*" capture="environment" class="hidden" />
+            <input id="nc-paper-gallery" type="file" accept="image/*" multiple class="hidden" />
+            <div id="nc-paper-list" class="photo-grid" style="margin-top:12px;"></div>
           </div>
 
           <div class="form-group">
@@ -2712,85 +2726,80 @@
       );
     });
 
-    // 繪製已選照片縮圖
-    function renderPhotoThumbs() {
-      elPhotoList.innerHTML = pickedPhotos
-        .map(
-          (p, idx) => `
-        <div class="photo-thumb-card">
-          <img src="${p.dataUrl}" alt="已選照片 ${idx + 1}" data-preview-idx="${idx}" />
-          <div class="photo-thumb-footer">
-            <span>${formatBytes(p.bytes)}</span>
-            <button type="button" class="photo-del-btn" data-remove-idx="${idx}">刪除</button>
+    // 一組照片挑選（紙本詢問單、帽款照片各一組）
+    function setupPicker(list, max, what, listEl, camBtnId, galBtnId, camInput, galInput) {
+      function render() {
+        listEl.innerHTML = list
+          .map(
+            (p, idx) => `
+          <div class="photo-thumb-card">
+            <img src="${p.dataUrl}" alt="${what} ${idx + 1}" data-preview-idx="${idx}" />
+            <div class="photo-thumb-footer">
+              <span>${formatBytes(p.bytes)}</span>
+              <button type="button" class="photo-del-btn" data-remove-idx="${idx}">刪除</button>
+            </div>
           </div>
-        </div>
-      `
-        )
-        .join('');
-
-      elPhotoList.querySelectorAll('[data-preview-idx]').forEach((img) => {
-        img.addEventListener('click', () => {
-          const i = Number(img.getAttribute('data-preview-idx'));
-          if (pickedPhotos[i]) openLightbox(pickedPhotos[i].dataUrl);
+        `
+          )
+          .join('');
+        listEl.querySelectorAll('[data-preview-idx]').forEach((img) => {
+          img.addEventListener('click', () => {
+            const i = Number(img.getAttribute('data-preview-idx'));
+            if (list[i]) openLightbox(list[i].dataUrl);
+          });
         });
-      });
-
-      elPhotoList.querySelectorAll('[data-remove-idx]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const i = Number(btn.getAttribute('data-remove-idx'));
-          pickedPhotos.splice(i, 1);
-          renderPhotoThumbs();
+        listEl.querySelectorAll('[data-remove-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            list.splice(Number(btn.getAttribute('data-remove-idx')), 1);
+            render();
+          });
         });
-      });
-    }
-
-    async function handleSelectedFiles(fileList) {
-      elErr.classList.add('hidden');
-      const files = Array.from(fileList || []);
-      if (files.length === 0) return;
-
-      for (const file of files) {
-        if (pickedPhotos.length >= maxPhotos) {
-          showToast(`最多只能上傳 ${maxPhotos} 張照片`, 'error');
-          break;
-        }
-        try {
-          const compressed = await compressImageFile(file);
-          if (!compressed) continue; // 取消編輯
-          pickedPhotos.push(compressed);
-          renderPhotoThumbs();
-        } catch (err) {
-          elErr.textContent = err.message || '圖片壓縮失敗';
-          elErr.classList.remove('hidden');
+      }
+      async function handle(fileList) {
+        elErr.classList.add('hidden');
+        for (const file of Array.from(fileList || [])) {
+          if (list.length >= max) {
+            showToast(`${what}最多 ${max} 張`, 'error');
+            break;
+          }
+          try {
+            const compressed = await compressImageFile(file);
+            if (!compressed) continue; // 取消編輯
+            list.push(compressed);
+            render();
+          } catch (err) {
+            elErr.textContent = err.message || '圖片壓縮失敗';
+            elErr.classList.remove('hidden');
+          }
         }
       }
+      [[camBtnId, camInput], [galBtnId, galInput]].forEach(([btnId, input]) => {
+        document.getElementById(btnId).addEventListener('click', () => {
+          if (list.length >= max) {
+            showToast(`${what}已達上限（${max} 張）`, 'error');
+            return;
+          }
+          input.value = '';
+          input.click();
+        });
+        input.addEventListener('change', (e) => handle(e.target.files));
+      });
+      return render;
     }
+    const renderPaperThumbs = setupPicker(pickedPaper, maxPaper, '紙本詢問單照片', document.getElementById('nc-paper-list'),
+      'btn-paper-camera', 'btn-paper-gallery', document.getElementById('nc-paper-camera'), document.getElementById('nc-paper-gallery'));
+    const renderPhotoThumbs = setupPicker(pickedPhotos, maxPhotos, '帽款照片', elPhotoList,
+      'btn-camera', 'btn-gallery', elFileCamera, elFileGallery);
 
-    document.getElementById('btn-camera').addEventListener('click', () => {
-      if (pickedPhotos.length >= maxPhotos) {
-        showToast(`已達照片上限（${maxPhotos} 張）`, 'error');
-        return;
-      }
-      elFileCamera.value = '';
-      elFileCamera.click();
-    });
-
-    document.getElementById('btn-gallery').addEventListener('click', () => {
-      if (pickedPhotos.length >= maxPhotos) {
-        showToast(`已達照片上限（${maxPhotos} 張）`, 'error');
-        return;
-      }
-      elFileGallery.value = '';
-      elFileGallery.click();
-    });
-
-    elFileCamera.addEventListener('change', (e) => handleSelectedFiles(e.target.files));
-    elFileGallery.addEventListener('change', (e) => handleSelectedFiles(e.target.files));
-
-    // 草稿：輸入與照片自動暫存（規格 4.0a）
+    // 草稿：輸入與照片自動暫存（規格 4.0a）；紙本照片標 kind='paper' 一起存
     viewDraft = attachDraft(elMain.querySelector('.narrow-container'), { type: 'new', layer: 'view', title: '新增詢問單' }, {
-      get: () => pickedPhotos,
-      set: (arr) => { pickedPhotos.splice(0, pickedPhotos.length, ...arr); renderPhotoThumbs(); }
+      get: () => pickedPaper.map((p) => Object.assign({}, p, { kind: 'paper' })).concat(pickedPhotos),
+      set: (arr) => {
+        pickedPaper.splice(0, pickedPaper.length, ...arr.filter((p) => p.kind === 'paper'));
+        pickedPhotos.splice(0, pickedPhotos.length, ...arr.filter((p) => p.kind !== 'paper'));
+        renderPaperThumbs();
+        renderPhotoThumbs();
+      }
     });
 
     // 送出建檔
@@ -2835,6 +2844,17 @@
         elErr.classList.remove('hidden');
         return;
       }
+      if (pickedPaper.length < 1) {
+        elErr.textContent = '請拍紙本詢問單照片（必附）';
+        elErr.classList.remove('hidden');
+        document.getElementById('btn-paper-camera').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      if (pickedPaper.length > maxPaper) {
+        elErr.textContent = `紙本詢問單照片最多 ${maxPaper} 張`;
+        elErr.classList.remove('hidden');
+        return;
+      }
       if (pickedPhotos.length > maxPhotos) {
         elErr.textContent = `帽款照片最多 ${maxPhotos} 張`;
         elErr.classList.remove('hidden');
@@ -2844,15 +2864,12 @@
       await withButtonLock(
         elSubmitBtn,
         async () => {
-          // 1. 逐張上傳照片
-          const fileIds = [];
-          for (let i = 0; i < pickedPhotos.length; i++) {
-            const p = pickedPhotos[i];
-            if (p.fileId) {
-              fileIds.push(p.fileId);
-              continue;
-            }
-            elSubmitBtn.textContent = `上傳照片 ${i + 1}/${pickedPhotos.length}…`;
+          // 1. 逐張上傳照片（紙本詢問單先、帽款照片後）
+          const allPicked = pickedPaper.concat(pickedPhotos);
+          for (let i = 0; i < allPicked.length; i++) {
+            const p = allPicked[i];
+            if (p.fileId) continue;
+            elSubmitBtn.textContent = `上傳照片 ${i + 1}/${allPicked.length}…`;
             const upRes = await api({
               action: 'upload',
               mimeType: p.mimeType,
@@ -2867,8 +2884,9 @@
             }
             p.fileId = upRes.fileId;
             state.photoCache[upRes.fileId] = p.dataUrl;
-            fileIds.push(upRes.fileId);
           }
+          const fileIds = pickedPhotos.map((p) => p.fileId);
+          const paperIds = pickedPaper.map((p) => p.fileId);
 
           // 2. 送出建檔 act
           elSubmitBtn.textContent = '處理中…';
@@ -2882,6 +2900,7 @@
               '詢問商品': product,
               '詢問內容': content,
               '照片': fileIds,
+              '紙本照片': paperIds,
               '是否測試單': isTest,
               ...(pickedStore ? { '店別': pickedStore } : {})
             }
@@ -3418,11 +3437,22 @@
           </div>
 
           ${
-            Array.isArray(c['照片']) && c['照片'].length > 0
+            Array.isArray(c['紙本照片']) && c['紙本照片'].length > 0
+              ? `
+            <div style="margin-top:16px;">
+              <div class="kv-label">紙本詢問單（點選才載入；只給門市、店長、老闆看）</div>
+              ${renderPhotoSlots(c['紙本照片'], '紙本詢問單')}
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            (Array.isArray(c['照片']) && c['照片'].length > 0) || (data.editable && data.editable.photos)
               ? `
             <div style="margin-top:16px;">
               <div class="kv-label-row">
-                <div class="kv-label">案件照片（點選才載入）</div>
+                <div class="kv-label">案件照片${(c['照片'] || []).length ? '（點選才載入）' : '（目前沒有）'}</div>
                 ${data.editable && data.editable.photos
                   ? '<button type="button" id="btn-manage-photos" class="btn btn-outline btn-sm">補加／移除照片</button>' : ''}
               </div>
