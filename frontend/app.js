@@ -2536,7 +2536,7 @@
     updateChrome();
 
     const maxPhotos = Number(state.options['照片上限']) || 3;
-    const maxPaper = Number(state.options['紙本照片上限']) || 2;
+    const maxPaper = 1;
     const pickedPhotos = [];
     const pickedPaper = [];
 
@@ -2606,7 +2606,7 @@
           </div>
 
           <div class="form-group paper-photo-group">
-            <label class="form-label">紙本詢問單照片<span class="req">*</span>（必附，最多 ${maxPaper} 張，可拍正反面）</label>
+            <label class="form-label">紙本詢問單照片<span class="req">*</span>（必附 1 張）</label>
             <p class="form-hint" style="margin-top:0;">把客人填的紙本詢問單整張拍清楚，店長會對照有沒有打錯。這張只給門市、店長、老闆看，不會給廠商或客人。</p>
             <div class="photo-actions">
               <button type="button" id="btn-paper-camera" class="btn btn-soft">拍紙本</button>
@@ -2618,7 +2618,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">帽款照片（選填，最多 ${maxPhotos} 張；客人只是口頭描述可以不拍）</label>
+            <label class="form-label">帽款照片（選填，最多 ${maxPhotos} 張；客人只是口頭描述可以不拍；紙本背面有寫也可以加在這裡）</label>
             <div class="photo-actions">
               <button type="button" id="btn-camera" class="btn btn-soft">拍照</button>
               <button type="button" id="btn-gallery" class="btn btn-outline">從相簿選擇</button>
@@ -2851,7 +2851,7 @@
         return;
       }
       if (pickedPaper.length > maxPaper) {
-        elErr.textContent = `紙本詢問單照片最多 ${maxPaper} 張`;
+        elErr.textContent = '紙本詢問單照片只要 1 張，背面請加在帽款照片';
         elErr.classList.remove('hidden');
         return;
       }
